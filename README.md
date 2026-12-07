@@ -6,11 +6,22 @@
 
 **在线体验：** <http://play.simpfun.cn:41018/>
 
-![世界树](docs/preview-tree.png)
+<p align="center">
+  <img src="docs/preview-spring.png" width="32%" alt="春意盎然主题：绿色世界树与春日花瓣">
+  <img src="docs/preview-winter.png" width="32%" alt="冬日雪境主题：雪冠世界树与全屏飘雪">
+  <img src="docs/preview-newyear.png" width="32%" alt="岁序春灯主题：烟花、灯笼与节庆世界树">
+</p>
+
+<p align="center"><sub>春意盎然 · 冬日雪境 · 岁序春灯</sub></p>
+
+<details>
+<summary>更多界面预览</summary>
 
 ![闲置星点钟表](docs/preview-clock.png)
 
 ![待机 3D 分子](docs/preview-3d.png)
+
+</details>
 
 > 仅用于科学传播、教学和实验数据辅助分析，**不构成医学、药学或用药建议**。
 
