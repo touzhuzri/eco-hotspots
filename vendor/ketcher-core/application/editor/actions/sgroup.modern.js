@@ -1,0 +1,728 @@
+/****************************************************************************
+ * Copyright 2021 EPAM Systems
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ ***************************************************************************/
+import '../operations/atom/index.modern.js';
+import '../operations/bond/index.modern.js';
+import '../../render/restruct/generalEnumTypes.modern.js';
+import '../../../utilities/runAsyncAction.modern.js';
+import '../../../utilities/KetcherLogger.modern.js';
+import '../../../utilities/keynorm.modern.js';
+import 'react-device-detect';
+import '../../../utilities/clipboardUtils.modern.js';
+import { assert } from '../../../utilities/assert.modern.js';
+import '../operations/OperationType.modern.js';
+import '../operations/descriptors.modern.js';
+import '../../../domain/entities/fragment.modern.js';
+import { Vec2 } from '../../../domain/entities/vec2.modern.js';
+import '../../../domain/entities/atom.modern.js';
+import '../../../domain/constants/elements.modern.js';
+import '../../../domain/constants/element.types.modern.js';
+import '../../../domain/constants/generics.modern.js';
+import '../../../domain/constants/chains.modern.js';
+import '../../../domain/constants/monomers.modern.js';
+import { Bond } from '../../../domain/entities/bond.modern.js';
+import '../../../domain/helpers/attachmentPointCalculations.modern.js';
+import { SGroup } from '../../../domain/entities/sgroup.modern.js';
+import { Pile } from '../../../domain/entities/pile.modern.js';
+import '../../../domain/entities/rxnArrow.modern.js';
+import '../../../domain/entities/simpleObject.modern.js';
+import { MonomerMicromolecule } from '../../../domain/entities/monomerMicromolecule.modern.js';
+import { isNumber } from 'lodash';
+import { getAttachmentPointStereoBond } from '../../../domain/helpers/getAttachmentPointStereoBond.modern.js';
+import '../../../domain/entities/text.modern.js';
+import '../../../domain/entities/Axis.modern.js';
+import '../../formatters/types/ket.modern.js';
+import '../../../domain/helpers/monomers.modern.js';
+import '../../../domain/entities/multitailArrow.modern.js';
+import '../tools/Zoom.modern.js';
+import '../../../domain/types/monomers.modern.js';
+import '../../../domain/types/entities.modern.js';
+import '../../../domain/entities/AmbiguousMonomer.modern.js';
+import '../../../domain/entities/monomer-chains/types.modern.js';
+import '../tools/types.modern.js';
+import '../../../domain/entities/CoreAtom.modern.js';
+import '../operations/ifThen.modern.js';
+import '../operations/fragment.modern.js';
+import '../operations/fragmentStereoAtom.modern.js';
+import '../../render/restruct/showHydrogenLabels.modern.js';
+import '../../render/renderers/constants.modern.js';
+import '../../render/raphael-ext.modern.js';
+import 'svgpath';
+import '../../render/render.constants.modern.js';
+import '../../render/restruct/reatom.modern.js';
+import '../../render/restruct/rergroup.modern.js';
+import { SgContexts } from '../shared/constants.modern.js';
+import 'paper';
+import { uniq } from 'lodash/fp';
+import '../../render/restruct/remultitailArrow.modern.js';
+import '../../render/notifyRenderComplete.modern.js';
+import 'd3';
+import '../editorEvents.modern.js';
+import '../../../domain/AttachmentPoint.modern.js';
+import '../../../domain/entities/CoreBond.modern.js';
+import '../../render/renderers/BondPathRenderer/constants.modern.js';
+import '../../render/renderers/ChemRenderer.modern.js';
+import '../../render/renderers/PeptideRenderer.modern.js';
+import '../../render/renderers/PhosphateRenderer.modern.js';
+import '../../render/renderers/SugarRenderer.modern.js';
+import '../../render/renderers/RNABaseRenderer.modern.js';
+import '../../render/renderers/UnsplitNucleotideRenderer.modern.js';
+import '../../render/renderers/SGroupRenderer.modern.js';
+import '../../render/renderers/PolymerBondRenderer/PolymerBondRendererFactory.modern.js';
+import '../../render/renderers/sequence/SequenceNodeRendererFactory.modern.js';
+import '../../render/render.types.modern.js';
+import '../operations/rgroupAttachmentPoint/index.modern.js';
+import { SGroupDelete, SGroupCreate } from '../operations/sgroup/index.modern.js';
+import { atomGetAttr, atomGetDegree, atomGetSGroups } from './utils.modern.js';
+import { Action } from './action.modern.js';
+import { fromAtomsAttrs, mergeFragmentsIfNeeded } from './atom.modern.js';
+import { SGroupAttachmentPointRemove, SGroupAttachmentPointAdd } from '../operations/sgroup/sgroupAttachmentPoints.modern.js';
+import { SGroupAttr } from '../operations/sgroup/SGroupAttr.modern.js';
+import { BondAttr } from '../operations/bond/BondAttr.modern.js';
+import { AtomMove } from '../operations/atom/AtomMove.modern.js';
+import { SGroupDataMove } from '../operations/sgroup/SGroupDataMove.modern.js';
+import { SGroupRemoveFromHierarchy, SGroupAddToHierarchy } from '../operations/sgroup/sgroupHierarchy.modern.js';
+import { SGroupAtomRemove, SGroupAtomAdd } from '../operations/sgroup/sgroupAtom.modern.js';
+import { BondDelete } from '../operations/bond/BondDelete.modern.js';
+import { AtomDelete } from '../operations/atom/AtomDelete.modern.js';
+import { BondAdd } from '../operations/bond/BondAdd.modern.js';
+import { AtomAttr } from '../operations/atom/AtomAttr.modern.js';
+import { FragmentAdd } from '../operations/FragmentAdd.modern.js';
+
+const fromMonomerBondFlipWithNewStereo = (struct, bondId, stereo) => {
+  const bond = struct.bonds.get(bondId);
+  if (!bond) {
+    return;
+  }
+  const action = new Action();
+  const bondWithStereo = {
+    ...bond,
+    stereo,
+    beginSuperatomAttachmentPointNumber: bond.endSuperatomAttachmentPointNumber,
+    endSuperatomAttachmentPointNumber: bond.beginSuperatomAttachmentPointNumber
+  };
+  action.addOp(new BondDelete(bondId));
+  action.addOp(new BondAdd(bond.end, bond.begin, bondWithStereo));
+  return action;
+};
+function fromSeveralSgroupAddition(restruct, type, atoms, attrs) {
+  const attachmentPoints = [];
+  const descriptors = attrs.fieldValue;
+  if (typeof descriptors === 'string' || type !== 'DAT') {
+    return fromSgroupAddition(restruct, type, atoms, attrs, restruct.molecule.sgroups.newId(), attachmentPoints);
+  }
+  return descriptors.reduce((acc, fValue) => {
+    const localAttrs = {
+      ...attrs
+    };
+    localAttrs.fieldValue = fValue;
+    return acc.mergeWith(fromSgroupAddition(restruct, type, atoms, localAttrs, restruct.molecule.sgroups.newId(), attachmentPoints));
+  }, new Action());
+}
+function fromSgroupAttrs(restruct, id, attrs) {
+  const action = new Action();
+  Object.keys(attrs).forEach(key => {
+    action.addOp(new SGroupAttr(id, key, attrs[key]));
+  });
+  return action.perform(restruct);
+}
+function setExpandSGroup(restruct, sgid, attrs) {
+  const action = new Action();
+  Object.keys(attrs).forEach(key => {
+    action.addOp(new SGroupAttr(sgid, key, attrs[key]));
+  });
+  const struct = restruct.molecule;
+  const sgroup = struct.sgroups.get(sgid);
+  assert(sgroup != null);
+  const atoms = SGroup.getAtoms(struct, sgroup);
+  atoms.forEach(aid => {
+    action.mergeWith(fromAtomsAttrs(restruct, aid, restruct.atoms.get(aid)?.a, false));
+  });
+  return action.perform(restruct);
+}
+function setExpandMonomerSGroup(restruct, sgid, attrs) {
+  const action = new Action();
+  const struct = restruct.molecule;
+  const sGroup = struct.sgroups.get(sgid);
+  assert(sGroup != null);
+  if (attrs.expanded === sGroup.isExpanded()) {
+    return action;
+  }
+  Object.keys(attrs).forEach(key => {
+    action.addOp(new SGroupAttr(sgid, key, attrs[key]));
+  });
+  const sGroupAtoms = new Set(SGroup.getAtoms(struct, sGroup));
+  const attachmentPoints = sGroup.getAttachmentPoints();
+  const bondsToOutside = struct.bonds.filter((_, bond) => {
+    return sGroupAtoms.has(bond.begin) && !sGroupAtoms.has(bond.end) || sGroupAtoms.has(bond.end) && !sGroupAtoms.has(bond.begin);
+  });
+  const attachmentAtomsFromOutside = [];
+  const attachmentAtomsFromInside = [];
+  for (const bond of bondsToOutside.values()) {
+    const isBeginInside = sGroupAtoms.has(bond.begin);
+    attachmentAtomsFromInside.push(isBeginInside ? bond.begin : bond.end);
+    attachmentAtomsFromOutside.push(isBeginInside ? bond.end : bond.begin);
+  }
+  bondsToOutside.forEach((bondToOutside, bondId) => {
+    const atomInsideCurrentMonomer = sGroupAtoms.has(bondToOutside.begin) ? bondToOutside.begin : bondToOutside.end;
+    const atomOutsideCurrentMonomer = sGroupAtoms.has(bondToOutside.begin) ? bondToOutside.end : bondToOutside.begin;
+    const outsideAtomSGroups = struct.atoms.get(atomOutsideCurrentMonomer)?.sgs;
+    if (!outsideAtomSGroups || outsideAtomSGroups.size === 0) {
+      return;
+    }
+    for (const otherSGroupId of outsideAtomSGroups.values()) {
+      const otherSGroup = struct.sgroups.get(otherSGroupId);
+      if (!otherSGroup || otherSGroupId === sgid) {
+        continue;
+      }
+      const otherMonomerIsExpanded = otherSGroup.isExpanded();
+      const currentMonomerAP = attachmentPoints.find(ap => ap.atomId === atomInsideCurrentMonomer);
+      if (!currentMonomerAP) {
+        continue;
+      }
+      const otherMonomerAPs = otherSGroup.getAttachmentPoints();
+      const otherMonomerAP = otherMonomerAPs.find(ap => ap.atomId === atomOutsideCurrentMonomer);
+      if (!otherMonomerAP) {
+        continue;
+      }
+      const currentMonomerStereo = getAttachmentPointStereoBond(sGroup, currentMonomerAP);
+      const otherMonomerStereo = getAttachmentPointStereoBond(otherSGroup, otherMonomerAP);
+      const hasCurrentStereo = currentMonomerStereo !== null && currentMonomerStereo !== Bond.PATTERN.STEREO.NONE;
+      const hasOtherStereo = otherMonomerStereo !== null && otherMonomerStereo !== Bond.PATTERN.STEREO.NONE;
+      const currentMonomerStereoValue = currentMonomerStereo ?? Bond.PATTERN.STEREO.NONE;
+      const otherMonomerStereoValue = otherMonomerStereo ?? Bond.PATTERN.STEREO.NONE;
+      let hasEffectiveCurrentStereo = hasCurrentStereo;
+      let hasEffectiveOtherStereo = hasOtherStereo;
+      if (attrs.expanded !== otherMonomerIsExpanded) {
+        if (attrs.expanded && hasCurrentStereo) {
+          hasEffectiveOtherStereo = false;
+        } else if (otherMonomerIsExpanded && hasOtherStereo) {
+          hasEffectiveCurrentStereo = false;
+        }
+      }
+      if (hasEffectiveCurrentStereo && !hasEffectiveOtherStereo) {
+        if (bondToOutside.begin === atomInsideCurrentMonomer) {
+          action.addOp(new BondAttr(bondId, 'stereo', currentMonomerStereoValue));
+        } else {
+          action.mergeWith(fromMonomerBondFlipWithNewStereo(struct, bondId, currentMonomerStereoValue));
+        }
+      } else if (!hasEffectiveCurrentStereo && hasEffectiveOtherStereo) {
+        if (bondToOutside.begin === atomOutsideCurrentMonomer) {
+          action.addOp(new BondAttr(bondId, 'stereo', otherMonomerStereoValue));
+        } else {
+          action.mergeWith(fromMonomerBondFlipWithNewStereo(struct, bondId, otherMonomerStereoValue));
+        }
+      } else if (hasEffectiveCurrentStereo && hasEffectiveOtherStereo) {
+        action.addOp(new BondAttr(bondId, 'stereo', Bond.PATTERN.STEREO.NONE));
+      }
+    }
+  });
+  const sGroupBBox = SGroup.getObjBBox(Array.from(sGroupAtoms.values()), struct);
+  const sGroupWidth = sGroupBBox.p1.x - sGroupBBox.p0.x;
+  const sGroupHeight = sGroupBBox.p1.y - sGroupBBox.p0.y;
+  const sGroupCenter = sGroup.isContracted() ? sGroup.getContractedPosition(struct).position : sGroup.pp;
+  const contractedPosition = sGroup.getContractedPosition(struct).position;
+  const visitedAtoms = new Set();
+  const visitedSGroups = new Set();
+  const atomsToMove = new Map();
+  const sGroupsToMove = new Map();
+  attachmentAtomsFromOutside.forEach((startAtomId, index) => {
+    const queue = [startAtomId];
+    while (queue.length > 0) {
+      const currentAtomId = queue.shift();
+      if (visitedAtoms.has(currentAtomId)) {
+        continue;
+      }
+      visitedAtoms.add(currentAtomId);
+      const atomSGroups = restruct.atoms.get(currentAtomId)?.a.sgs;
+      const atomInSGroup = atomSGroups && atomSGroups.size > 0;
+      if (atomInSGroup) {
+        for (const anotherSGroupId of atomSGroups.values()) {
+          if (visitedSGroups.has(anotherSGroupId) || anotherSGroupId === sgid) {
+            continue;
+          }
+          visitedSGroups.add(anotherSGroupId);
+          const anotherSGroup = struct.sgroups.get(anotherSGroupId);
+          if (!anotherSGroup) {
+            continue;
+          }
+          const previousArray = sGroupsToMove.get(index) ?? [];
+          sGroupsToMove.set(index, previousArray.concat(anotherSGroupId));
+        }
+      }
+      const atom = struct.atoms.get(currentAtomId);
+      if (atom) {
+        const previousArray = atomsToMove.get(index) ?? [];
+        atomsToMove.set(index, previousArray.concat(currentAtomId));
+        atom.neighbors.forEach(halfBondId => {
+          const neighborAtomId = struct?.halfBonds?.get(halfBondId)?.end;
+          if (neighborAtomId === undefined || sGroupAtoms.has(neighborAtomId)) {
+            return;
+          }
+          queue.push(neighborAtomId);
+        });
+      }
+    }
+  });
+  const sameLine = new Set();
+  sGroupsToMove.forEach(sGroupIds => {
+    sGroupIds.forEach(sGroupId => {
+      const movableSGroup = struct.sgroups.get(sGroupId);
+      if (!movableSGroup) {
+        return;
+      }
+      const movableSGroupCenter = movableSGroup.isContracted() ? movableSGroup.getContractedPosition(struct).position : movableSGroup?.pp;
+      if (!sGroupCenter || !movableSGroupCenter) {
+        return;
+      }
+      const SAME_LINE_THRESHOLD = 0.5;
+      const inOneLine = movableSGroupCenter.y < sGroupCenter.y + SAME_LINE_THRESHOLD && movableSGroupCenter.y > sGroupCenter.y - SAME_LINE_THRESHOLD;
+      if (inOneLine) {
+        sameLine.add(sGroupId);
+        return;
+      }
+      const WIDE_LINE_THRESHOLD = 2;
+      const inWideLine = movableSGroupCenter.y < sGroupCenter.y + WIDE_LINE_THRESHOLD && movableSGroupCenter.y > sGroupCenter.y - WIDE_LINE_THRESHOLD;
+      const movableSGroupAtoms = new Set(SGroup.getAtoms(struct, movableSGroup));
+      const movableSGroupBondsToOutside = struct.bonds.filter((_, bond) => {
+        return movableSGroupAtoms.has(bond.begin) && !movableSGroupAtoms.has(bond.end) || movableSGroupAtoms.has(bond.end) && !movableSGroupAtoms.has(bond.begin);
+      });
+      const hasComplementaryBondToMainLine = movableSGroupBondsToOutside.size === 1 && [...sameLine.values()].some(sGroupId => {
+        const mainLineSGroup = struct.sgroups.get(sGroupId);
+        if (!mainLineSGroup) {
+          return false;
+        }
+        const mainLineSGroupAtoms = new Set(SGroup.getAtoms(struct, mainLineSGroup));
+        const bond = [...movableSGroupBondsToOutside.values()][0];
+        return mainLineSGroupAtoms.has(bond.begin) || mainLineSGroupAtoms.has(bond.end);
+      });
+      if (inWideLine && hasComplementaryBondToMainLine) {
+        sameLine.add(sGroupId);
+      }
+    });
+  });
+  const largestHeightInLine = [...sameLine.values()].reduce((acc, sGroupId) => {
+    const sGroupInLine = restruct.molecule.sgroups.get(sGroupId);
+    if (!sGroupInLine) {
+      return acc;
+    }
+    if (sGroupInLine.isContracted()) {
+      return acc;
+    }
+    const sGroupInLineAtoms = SGroup.getAtoms(struct, sGroupInLine);
+    const sGroupInLineBBox = SGroup.getObjBBox(sGroupInLineAtoms, restruct.molecule);
+    const sGroupInLineHeight = sGroupInLineBBox.p1.y - sGroupInLineBBox.p0.y;
+    return Math.max(acc, sGroupInLineHeight);
+  }, 0);
+  const baseVerticalOffset = largestHeightInLine > sGroupHeight ? 0 : (sGroupHeight - largestHeightInLine) / 2;
+  const horizontalOffset = sGroupWidth / 2;
+  const handledAtoms = new Set();
+  sGroupsToMove.forEach(sGroupIds => {
+    sGroupIds.forEach(sGroupId => {
+      const movableSGroup = restruct.molecule.sgroups.get(sGroupId);
+      if (!movableSGroup) {
+        return;
+      }
+      const movableSGroupCenter = movableSGroup.isContracted() ? movableSGroup.getContractedPosition(restruct.molecule).position : movableSGroup?.pp;
+      if (!sGroupCenter || !movableSGroupCenter) {
+        return;
+      }
+      const moveDown = movableSGroupCenter.y > sGroupCenter.y;
+      const moveUp = movableSGroupCenter.y < sGroupCenter.y;
+      const moveRight = movableSGroupCenter.x > sGroupCenter.x;
+      const moveLeft = movableSGroupCenter.x < sGroupCenter.x;
+      const moveHorizontally = sameLine.has(sGroupId);
+      const moveVertically = !moveHorizontally;
+      let horizontalDirection = 0;
+      if (moveRight) {
+        horizontalDirection = 1;
+      } else if (moveLeft) {
+        horizontalDirection = -1;
+      }
+      let verticalDirection = 0;
+      if (moveDown) {
+        verticalDirection = 1;
+      } else if (moveUp) {
+        verticalDirection = -1;
+      }
+      const moveVector = new Vec2((moveHorizontally ? 1 : 0) * horizontalDirection * horizontalOffset, (moveVertically ? 1 : 0) * verticalDirection * baseVerticalOffset);
+      const finalMoveVector = attrs.expanded ? moveVector : moveVector.negated();
+      const movableSGroupAtoms = SGroup.getAtoms(struct, movableSGroup);
+      movableSGroupAtoms.forEach(aid => {
+        action.addOp(new AtomMove(aid, finalMoveVector));
+        handledAtoms.add(aid);
+      });
+      action.addOp(new SGroupDataMove(sGroupId, finalMoveVector));
+    });
+  });
+  atomsToMove.forEach((atomIds, index) => {
+    const intactAtoms = atomIds.filter(aid => !handledAtoms.has(aid));
+    if (intactAtoms.length === 0) {
+      return;
+    }
+    const attachmentAtom = struct.atoms.get(attachmentAtomsFromInside[index]);
+    const followsMovedSGroups = Boolean(sGroupsToMove.get(index)?.length);
+    let moveVector;
+    if (attachmentAtom && !followsMovedSGroups) {
+      moveVector = Vec2.diff(attachmentAtom.pp, contractedPosition);
+    } else {
+      const subStructBBox = SGroup.getObjBBox(intactAtoms, restruct.molecule, true);
+      const subStructCenter = new Vec2(subStructBBox.p0.x + (subStructBBox.p1.x - subStructBBox.p0.x) / 2, subStructBBox.p0.y + (subStructBBox.p1.y - subStructBBox.p0.y) / 2);
+      const sGroupBBoxCenter = new Vec2(sGroupBBox.p0.x + (sGroupBBox.p1.x - sGroupBBox.p0.x) / 2, sGroupBBox.p0.y + (sGroupBBox.p1.y - sGroupBBox.p0.y) / 2);
+      const direction = subStructCenter.sub(sGroupBBoxCenter).normalized();
+      moveVector = new Vec2(direction.x * sGroupWidth / 2, direction.y * sGroupHeight / 2);
+    }
+    const finalMoveVector = attrs.expanded ? moveVector : moveVector.negated();
+    intactAtoms.forEach(atomId => {
+      action.addOp(new AtomMove(atomId, finalMoveVector));
+    });
+  });
+  sGroupAtoms.forEach(aid => {
+    action.mergeWith(fromAtomsAttrs(restruct, aid, restruct.atoms.get(aid)?.a, false));
+  });
+  return action.perform(restruct);
+}
+function sGroupAttributeAction(id, attrs) {
+  const action = new Action();
+  Object.keys(attrs).forEach(key => {
+    action.addOp(new SGroupAttr(id, key, attrs[key]));
+  });
+  return action;
+}
+function fromSgroupDeletion(restruct, id, needPerform = true) {
+  let action = new Action();
+  const struct = restruct.molecule;
+  const sG = restruct.sgroups.get(id)?.item;
+  const atoms = SGroup.getAtoms(struct, sG);
+  const atomsSet = new Set(atoms);
+  const outsideConnections = [];
+  atoms.forEach(atomId => {
+    (struct.atomGetNeighbors(atomId) ?? []).forEach(({
+      aid
+    }) => {
+      if (!atomsSet.has(aid)) {
+        outsideConnections.push([atomId, aid]);
+      }
+    });
+  });
+  if (sG?.type === 'SRU') {
+    struct.sGroupsRecalcCrossBonds();
+    sG.neiAtoms.forEach(aid => {
+      if (atomGetAttr(restruct, aid, 'label') === '*') {
+        action.addOp(new AtomAttr(aid, 'label', 'C'));
+      }
+    });
+  }
+  let fragmentId;
+  const attrs = sG?.getAttrs();
+  const cachedAttachmentPoints = sG?.getAttachmentPoints().map(ap => ({
+    atomId: ap.atomId,
+    leaveAtomId: ap.leaveAtomId,
+    attachmentPointNumber: ap.attachmentPointNumber
+  }));
+  action.addOp(new SGroupRemoveFromHierarchy(id));
+  const isMonomer = atoms.some(atomId => {
+    const atom = struct.atoms.get(atomId);
+    return atom && atom.fragment < 0;
+  });
+  if (isMonomer) {
+    fragmentId = struct.frags.newId();
+    action.addOp(new FragmentAdd(fragmentId));
+  }
+  atoms.forEach(atomId => {
+    action.addOp(new SGroupAtomRemove(id, atomId));
+    const atom = struct.atoms.get(atomId);
+    if (atom && atom.fragment < 0) {
+      action.addOp(new AtomAttr(atomId, 'fragment', fragmentId));
+    }
+  });
+  sG?.getAttachmentPoints().forEach(attachmentPoint => {
+    action.addOp(new SGroupAttachmentPointRemove(id, attachmentPoint));
+  });
+  action.addOp(new SGroupDelete(id));
+  if (sG instanceof MonomerMicromolecule) {
+    const isExpanded = sG.isExpanded();
+    const monomerCaps = sG.monomer?.monomerItem?.props?.MonomerCaps ?? {};
+    cachedAttachmentPoints?.forEach(attachmentPoint => {
+      const leaveAtomId = attachmentPoint.leaveAtomId;
+      const attachmentAtomId = attachmentPoint.atomId;
+      if (isNumber(leaveAtomId) && isNumber(attachmentAtomId)) {
+        const apNumber = attachmentPoint.attachmentPointNumber;
+        const isOccupied = Array.from(struct.bonds.values()).some(({
+          begin: bondBegin,
+          end: bondEnd,
+          beginSuperatomAttachmentPointNumber,
+          endSuperatomAttachmentPointNumber
+        }) => {
+          const isAttached = bondBegin === attachmentAtomId || bondEnd === attachmentAtomId;
+          if (!isAttached) return false;
+          const otherAtomId = bondBegin === attachmentAtomId ? bondEnd : bondBegin;
+          if (otherAtomId === leaveAtomId) return false;
+          if (!atoms.includes(otherAtomId)) {
+            const bondApNumber = bondBegin === attachmentAtomId ? beginSuperatomAttachmentPointNumber : endSuperatomAttachmentPointNumber;
+            if (isNumber(bondApNumber) && isNumber(apNumber)) {
+              return bondApNumber === apNumber;
+            }
+            return true;
+          }
+          return false;
+        });
+        if (isOccupied) {
+          struct.bonds.forEach(({
+            begin: bondBegin,
+            end: bondEnd
+          }, bondId) => {
+            if (bondBegin === leaveAtomId || bondEnd === leaveAtomId) {
+              action.addOp(new BondDelete(bondId));
+            }
+          });
+          action.addOp(new AtomDelete(leaveAtomId));
+        } else if (isExpanded) {
+          action.addOp(new AtomAttr(leaveAtomId, 'rglabel', null));
+        } else {
+          const apLabel = `R${attachmentPoint.attachmentPointNumber ?? 0}`;
+          const newLabel = monomerCaps?.[apLabel] || 'H';
+          action.addOp(new AtomAttr(leaveAtomId, 'label', newLabel));
+          action.addOp(new AtomAttr(leaveAtomId, 'rglabel', null));
+        }
+      }
+    });
+  }
+  action.mergeWith(sGroupAttributeAction(id, attrs));
+  if (needPerform) {
+    action = action.perform(restruct);
+    outsideConnections.forEach(([atomId, neighborAtomId]) => {
+      mergeFragmentsIfNeeded(action, restruct, atomId, neighborAtomId);
+    });
+  }
+  return action;
+}
+function fromSgroupAddition(restruct, type, atoms, attrs, sgid, attachmentPoints, pp, expanded, name, oldSgroup, monomer) {
+  let action = new Action();
+  sgid = isNumber(sgid) ? sgid : restruct.molecule.sgroups.newId();
+  if (type === 'SUP') {
+    action.addOp(new SGroupCreate(sgid, type, pp, expanded, name, oldSgroup, monomer));
+  } else {
+    action.addOp(new SGroupCreate(sgid, type, pp));
+  }
+  atoms.forEach(atom => {
+    action.addOp(new SGroupAtomAdd(sgid, atom));
+  });
+  if (type === 'SUP') {
+    attachmentPoints.forEach(attachmentPoint => {
+      action.addOp(new SGroupAttachmentPointAdd(sgid, attachmentPoint));
+    });
+  }
+  action.addOp(type === 'DAT' ? new SGroupAddToHierarchy(sgid, -1, []) : new SGroupAddToHierarchy(sgid));
+  action = action.perform(restruct);
+  if (type === 'SRU') {
+    restruct.molecule.sGroupsRecalcCrossBonds();
+    let asteriskAction = new Action();
+    restruct.sgroups.get(sgid).item.neiAtoms.forEach(aid => {
+      const plainCarbon = restruct.atoms.get(aid).a.isPlainCarbon();
+      if (atomGetDegree(restruct, aid) === 1 && plainCarbon) {
+        asteriskAction.addOp(new AtomAttr(aid, 'label', '*'));
+      }
+    });
+    asteriskAction = asteriskAction.perform(restruct);
+    asteriskAction.mergeWith(action);
+    action = asteriskAction;
+  }
+  return fromSgroupAttrs(restruct, sgid, attrs).mergeWith(action);
+}
+function fromSgroupAction(context, restruct, newSg, sourceAtoms, selection) {
+  if (context === SgContexts.Bond) {
+    return fromBondAction(restruct, newSg, sourceAtoms, selection);
+  }
+  const atomsFromBonds = getAtomsFromBonds(restruct.molecule, selection.bonds);
+  const newSourceAtoms = uniq(sourceAtoms.concat(atomsFromBonds));
+  if (context === SgContexts.Fragment) {
+    return fromGroupAction(restruct, newSg, newSourceAtoms, Array.from(restruct.atoms.keys()));
+  }
+  if (context === SgContexts.Multifragment) {
+    return fromMultiFragmentAction(restruct, newSg, newSourceAtoms);
+  }
+  if (context === SgContexts.Group) {
+    return fromGroupAction(restruct, newSg, newSourceAtoms, newSourceAtoms);
+  }
+  if (context === SgContexts.Atom) {
+    return fromAtomAction(restruct, newSg, newSourceAtoms);
+  }
+  if (SGroup.isQuerySGroup(newSg)) {
+    return fromQueryComponentSGroupAction(restruct, newSg, newSourceAtoms, Array.from(restruct.atoms.keys()));
+  }
+  return {
+    action: fromSeveralSgroupAddition(restruct, newSg.type, newSourceAtoms, newSg.attrs)
+  };
+}
+function fromAtomAction(restruct, newSg, sourceAtoms) {
+  return sourceAtoms.reduce((acc, atom) => {
+    acc.action = acc.action.mergeWith(fromSeveralSgroupAddition(restruct, newSg.type, [atom], newSg.attrs));
+    return acc;
+  }, {
+    action: new Action(),
+    selection: {
+      atoms: sourceAtoms,
+      bonds: []
+    }
+  });
+}
+function fromQueryComponentSGroupAction(restruct, newSg, sourceAtoms, targetAtoms) {
+  const selection = {
+    atoms: [],
+    bonds: []
+  };
+  const allFragments = new Pile(sourceAtoms.map(aid => restruct.atoms.get(aid)?.a.fragment));
+  Array.from(allFragments).forEach(fragId => {
+    const atoms = targetAtoms.reduce((res, aid) => {
+      const atom = restruct.atoms.get(aid)?.a;
+      if (fragId === atom?.fragment) res.push(aid);
+      return res;
+    }, []);
+    const bonds = getAtomsBondIds(restruct.molecule, atoms);
+    selection.atoms = selection.atoms.concat(atoms);
+    selection.bonds = selection.bonds.concat(bonds);
+  });
+  return {
+    action: fromSeveralSgroupAddition(restruct, newSg.type, selection.atoms, newSg.attrs),
+    selection
+  };
+}
+function fromGroupAction(restruct, newSg, sourceAtoms, targetAtoms) {
+  const allFragments = new Pile(sourceAtoms.map(aid => restruct.atoms.get(aid).a.fragment));
+  return Array.from(allFragments).reduce((acc, fragId) => {
+    const atoms = targetAtoms.reduce((res, aid) => {
+      const atom = restruct.atoms.get(aid).a;
+      if (fragId === atom.fragment) res.push(aid);
+      return res;
+    }, []);
+    const bonds = getAtomsBondIds(restruct.molecule, atoms);
+    acc.action = acc.action.mergeWith(fromSeveralSgroupAddition(restruct, newSg.type, atoms, newSg.attrs));
+    acc.selection.atoms = acc.selection.atoms.concat(atoms);
+    acc.selection.bonds = acc.selection.bonds.concat(bonds);
+    return acc;
+  }, {
+    action: new Action(),
+    selection: {
+      atoms: [],
+      bonds: []
+    }
+  });
+}
+function fromBondAction(restruct, newSg, sourceAtoms, currSelection) {
+  const struct = restruct.molecule;
+  let bonds = getAtomsBondIds(struct, sourceAtoms);
+  if (currSelection.bonds) bonds = uniq(bonds.concat(currSelection.bonds));
+  return bonds.reduce((acc, bondid) => {
+    const bond = struct.bonds.get(bondid);
+    acc.action = acc.action.mergeWith(fromSeveralSgroupAddition(restruct, newSg.type, [bond.begin, bond.end], newSg.attrs));
+    acc.selection.bonds.push(bondid);
+    return acc;
+  }, {
+    action: new Action(),
+    selection: {
+      atoms: sourceAtoms,
+      bonds: []
+    }
+  });
+}
+function fromMultiFragmentAction(restruct, newSg, atoms) {
+  const bonds = getAtomsBondIds(restruct.molecule, atoms);
+  return {
+    action: fromSeveralSgroupAddition(restruct, newSg.type, atoms, newSg.attrs),
+    selection: {
+      atoms,
+      bonds
+    }
+  };
+}
+function removeAtomFromSgroupIfNeeded(action, restruct, id) {
+  const sgroups = atomGetSGroups(restruct, id);
+  if (sgroups.length > 0) {
+    sgroups.forEach(sid => {
+      action.addOp(new SGroupAtomRemove(sid, id));
+    });
+    return true;
+  }
+  return false;
+}
+function removeSgroupIfNeeded(action, restruct, atoms) {
+  const struct = restruct.molecule;
+  const sgCounts = new Map();
+  atoms.forEach(atomId => {
+    const sgroups = atomGetSGroups(restruct, atomId);
+    sgroups.forEach(sid => {
+      sgCounts.set(sid, sgCounts.has(sid) ? sgCounts.get(sid) + 1 : 1);
+    });
+  });
+  sgCounts.forEach((count, sid) => {
+    const sGroup = restruct.sgroups.get(sid)?.item;
+    const sgAtoms = SGroup.getAtoms(restruct.molecule, sGroup);
+    if (sgAtoms.length === count && !sGroup?.isSuperatomWithoutLabel) {
+      const sgroup = struct.sgroups.get(sid);
+      action.mergeWith(sGroupAttributeAction(sid, sgroup.getAttrs()));
+      action.addOp(new SGroupRemoveFromHierarchy(sid));
+      sgroup.getAttachmentPoints().forEach(attachmentPoint => {
+        action.addOp(new SGroupAttachmentPointRemove(sid, attachmentPoint));
+      });
+      action.addOp(new SGroupDelete(sid));
+    }
+    if (sGroup?.isSuperatomWithoutLabel && sGroup.getAttachmentPoints().length === 0) {
+      action.mergeWith(fromSgroupDeletion(restruct, sid, false));
+    }
+  });
+}
+function getAtomsBondIds(struct, atoms) {
+  const atomSet = new Pile(atoms);
+  return Array.from(struct.bonds.keys()).filter(bid => {
+    const bond = struct.bonds.get(bid);
+    if (!bond) {
+      return false;
+    }
+    return atomSet.has(bond.begin) && atomSet.has(bond.end);
+  });
+}
+function getAtomsFromBonds(struct, bonds) {
+  bonds = bonds || [];
+  return bonds.reduce((acc, bondid) => {
+    const bond = struct.bonds.get(bondid);
+    acc = acc.concat([bond.begin, bond.end]);
+    return acc;
+  }, []);
+}
+function fromSgroupAttachmentPointAddition(restruct, sgroupId, attachmentPoint) {
+  let action = new Action();
+  action.addOp(new SGroupAttachmentPointAdd(sgroupId, attachmentPoint));
+  action = action.perform(restruct);
+  return action;
+}
+function fromSgroupAttachmentPointRemove(restruct, sgroupId, atomId, leaveAtomId, needPerform = true) {
+  let action = new Action();
+  const struct = restruct.molecule;
+  const sgroup = struct.sgroups.get(sgroupId);
+  const atomAttachmentPoints = sgroup?.getAttachmentPoints().filter(attachmentPoint => attachmentPoint.atomId === atomId);
+  atomAttachmentPoints?.forEach(attachmentPoint => {
+    if (sgroup && (!isNumber(attachmentPoint.leaveAtomId) || attachmentPoint.leaveAtomId === leaveAtomId)) {
+      action.addOp(new SGroupAttachmentPointRemove(sgroupId, attachmentPoint));
+    }
+  });
+  if (needPerform) {
+    action = action.perform(restruct);
+  }
+  return action;
+}
+
+export { fromSeveralSgroupAddition, fromSgroupAction, fromSgroupAddition, fromSgroupAttachmentPointAddition, fromSgroupAttachmentPointRemove, fromSgroupAttrs, fromSgroupDeletion, removeAtomFromSgroupIfNeeded, removeSgroupIfNeeded, sGroupAttributeAction, setExpandMonomerSGroup, setExpandSGroup };
+//# sourceMappingURL=sgroup.modern.js.map

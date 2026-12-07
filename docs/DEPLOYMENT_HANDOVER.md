@@ -200,7 +200,7 @@ cat /tmp/eco-preflight.txt
   ↓ 127.0.0.1:41018
 deploy/site-server.mjs
   ├─ 127.0.0.1:8788 → deploy/claim-server.mjs
-  └─ 127.0.0.1:8790 → ai/server.mjs
+  └─ 127.0.0.1:8790 → ai/server.mjs（薄入口；组合根 ai/agent/runtime.mjs，工具注册表 ai/tools/）
 ```
 
 - 公网只开 443；41018/8788/8790 都只在本机。
@@ -798,7 +798,7 @@ CLAIM_FILE=/var/lib/eco-hotspots/claims.jsonl SITE_PORT=41018 ./start.sh
 | 2D 结构不显示 | `vendor/rdkit/`、WASM MIME、Console |
 | 3D 不显示 | `data/molecules3d/` 分片；缺失时应该回退 2D |
 | 领养不可用 | 8788、`/api` 代理、`logs/claim.log`、facets |
-| AI 不可用 | 8790、`/api/ai` 代理、`logs/ai.log`、`ai/.env` 或设置面板 |
+| AI 不可用 | 8790、`/api/ai` 代理、`logs/ai.log`、`ai/.env` 或智能体工作台「模型设置」抽屉 |
 | 复制按钮失败 | 是否 HTTPS/localhost；更新 `DetailPanel.js`；HTTP 有降级 |
 | 服务反复停止 | 面板是否用前台；Node 是否存在；日志 |
 | 磁盘满 | `du -sh logs claims.jsonl data` |
@@ -935,7 +935,7 @@ ss -ltnp | grep 8788
 
 #### 大屏 UI 太大/太小
 
-大屏 UI 使用 `--ui-scale` 自动缩放（1–2 倍）；小屏走响应式。强制刷新；若浏览器不支持 CSS zoom，会退化为原始固定尺寸。
+大屏 UI 使用 `--ui-scale` 按 1920×1080 设计框缩放（1–1.5 倍）；小屏走响应式。WebGL 渲染倍率由 `src/display.js` 按视口像素预算自适应，不再写死 1.5/2 倍。强制刷新；若浏览器不支持 CSS zoom，会退化为原始固定尺寸。
 
 ---
 

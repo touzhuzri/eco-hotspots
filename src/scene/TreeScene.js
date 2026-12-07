@@ -30,14 +30,7 @@ import {
 } from "../engine/engineApi.js";
 import { loadFacets } from "../engine/moleculeFacets.js";
 import { SOLAR_TERMS, currentSolarTermIndex } from "../data/solarTerms.js";
-import {
-  classInfoFor,
-  familyInfoFor,
-  ecologyText,
-} from "../data/taxonomyInfo.js";
 import { NATURAL_PRODUCT_ALIASES } from "../data/naturalProductAliases.js";
-import { randomPoint } from "../ui/ExploreActions.js";
-import { getMoleculeMeta } from "../engine/moleculeMeta.js";
 import { getState, setSelected, subscribe } from "../state/store.js";
 import {
   WORLD_SCALE,
@@ -52,7 +45,7 @@ import {
   mulberry32,
   crownGeom,
 } from "./starTree.js";
-import { createCompanion } from "./Companion.js";
+import { getAdaptiveDpr, watchDisplay } from "../display.js";
 
 /** 树体主色：按层位（叶绿 / 干褐 / 根褐黄 / 土黄褐） */
 const LAYER_COLOR = {
@@ -74,6 +67,31 @@ const KINGDOM_COLOR = {
 
 /** 选中光环的暖白金色 */
 const AURA_WARM = new THREE.Color(1.0, 0.92, 0.72);
+
+const LEAF_COLORS = {
+  normal: [
+    [0.5, 1.0, 0.62],
+    [0.62, 1.0, 0.72],
+    [0.4, 0.9, 0.52],
+  ],
+  winter: [
+    [0.78, 0.94, 1.0],
+    [0.92, 0.98, 1.0],
+    [0.62, 0.84, 0.9],
+  ],
+  newyear: [
+    [0.55, 0.95, 0.62],
+    [0.72, 1.0, 0.56],
+    [0.42, 0.82, 0.52],
+  ],
+};
+
+const WINTER_LEAF_COLOR = new THREE.Color(0.76, 0.93, 1.0);
+const NEWYEAR_RED_COLOR = new THREE.Color(0.84, 0.2, 0.13);
+const NEWYEAR_EMBER_COLOR = new THREE.Color(1.0, 0.5, 0.18);
+const NEWYEAR_GOLD_COLOR = new THREE.Color(1.0, 0.8, 0.34);
+const NEWYEAR_JADE_COLOR = new THREE.Color(0.3, 0.7, 0.38);
+const WINTER_BARK_COLOR = new THREE.Color(0.48, 0.64, 0.76);
 
 const KIND_COLOR = {
   trunk: new THREE.Color(1.0, 0.72, 0.42),
@@ -314,6 +332,78 @@ const MOTE_FRAG = /* glsl */ `
 `;
 
 
+/** 冬日树冠积雪：附着在叶点上的冷白微光 */
+const SNOW_CAP_VERT = /* glsl */ `
+  attribute vec3 aColor;
+  attribute float aSize;
+  attribute float aSeed;
+  uniform float uTime;
+  uniform float uPixelRatio;
+  varying vec3 vColor;
+  varying float vTw;
+  void main() {
+    vColor = aColor;
+    float tw = 0.68 + 0.32 * sin(uTime * (0.8 + aSeed) + aSeed * 6.2831853);
+    vTw = tw;
+    vec3 p = position;
+    p.y += sin(uTime * 0.5 + aSeed * 11.0) * 0.055;
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    gl_Position = projectionMatrix * mv;
+    gl_PointSize = aSize * uPixelRatio * (0.9 + 0.18 * tw);
+  }
+`;
+
+const SNOW_CAP_FRAG = /* glsl */ `
+  uniform float uFade;
+  varying vec3 vColor;
+  varying float vTw;
+  void main() {
+    float d = length(gl_PointCoord - vec2(0.5));
+    float a = smoothstep(0.5, 0.04, d);
+    if (a < 0.02) discard;
+    float core = smoothstep(0.24, 0.02, d);
+    gl_FragColor = vec4(vColor * (0.9 + 0.35 * vTw + core * 0.5), a * (0.62 + 0.26 * vTw) * uFade);
+  }
+`;
+
+/** 全树飘雪：在 GPU 中循环下落，避免逐帧改 BufferAttribute */
+const SNOWFALL_VERT = /* glsl */ `
+  attribute vec3 aColor;
+  attribute float aSize;
+  attribute float aSeed;
+  uniform float uTime;
+  uniform float uPixelRatio;
+  uniform float uMinY;
+  uniform float uSpan;
+  varying vec3 vColor;
+  varying float vTw;
+  void main() {
+    vColor = aColor;
+    float fall = mod(position.y - uTime * (4.0 + aSeed * 8.0), uSpan);
+    vec3 p = position;
+    p.y = uMinY + fall;
+    p.x += sin(uTime * 0.35 + aSeed * 17.0) * 1.8;
+    p.z += cos(uTime * 0.28 + aSeed * 13.0) * 1.4;
+    float tw = 0.55 + 0.45 * sin(uTime * (0.7 + aSeed) + aSeed * 9.0);
+    vTw = tw;
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    gl_Position = projectionMatrix * mv;
+    gl_PointSize = aSize * uPixelRatio * (0.75 + 0.35 * tw);
+  }
+`;
+
+const SNOWFALL_FRAG = /* glsl */ `
+  uniform float uFade;
+  varying vec3 vColor;
+  varying float vTw;
+  void main() {
+    float d = length(gl_PointCoord - vec2(0.5));
+    float a = smoothstep(0.5, 0.03, d);
+    if (a < 0.02) discard;
+    gl_FragColor = vec4(vColor * (0.92 + 0.22 * vTw), a * (0.5 + 0.28 * vTw) * uFade);
+  }
+`;
+
 function makeGlowTexture() {
   const c = document.createElement("canvas");
   c.width = c.height = 128;
@@ -379,6 +469,133 @@ function makeLeafTexture() {
   ctx.arc(0, h * 0.4, 4, 0, Math.PI * 2);
   ctx.fill();
 
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
+}
+
+/** 冬日钟表藤蔓上的雪花贴图：六向雪晶，替换原叶形。 */
+function makeSnowflakeTexture() {
+  const size = 160;
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const ctx = c.getContext("2d");
+  const cx = size / 2;
+  const cy = size / 2;
+  ctx.translate(cx, cy);
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "rgba(240,252,255,.98)";
+  ctx.shadowColor = "rgba(176,229,255,.95)";
+  ctx.shadowBlur = 10;
+  ctx.lineWidth = 8.5;
+  const R = 58;
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3;
+    const ux = Math.cos(a);
+    const uy = Math.sin(a);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(ux * R, uy * R);
+    ctx.stroke();
+    const px = -uy;
+    const py = ux;
+    for (const d of [0.55, 0.75]) {
+      const bx = ux * R * d;
+      const by = uy * R * d;
+      const len = R * (d === 0.55 ? 0.2 : 0.14);
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + px * len + ux * len * 0.45, by + py * len + uy * len * 0.45);
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx - px * len + ux * len * 0.45, by - py * len - uy * len * 0.45);
+      ctx.stroke();
+    }
+  }
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "rgba(224,247,255,.9)";
+  ctx.beginPath();
+  ctx.arc(0, 0, 6.2, 0, Math.PI * 2);
+  ctx.fill();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
+}
+
+/** 新年灯笼 billboard。 */
+function makeLanternTexture() {
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 160;
+  const ctx = c.getContext("2d");
+  ctx.translate(64, 76);
+  ctx.strokeStyle = "rgba(248,208,121,.75)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(0, -78);
+  ctx.lineTo(0, -58);
+  ctx.stroke();
+  ctx.shadowColor = "rgba(255,168,88,.72)";
+  ctx.shadowBlur = 9;
+  const g = ctx.createRadialGradient(-10, -18, 8, 0, 0, 58);
+  g.addColorStop(0, "#fff0b3");
+  g.addColorStop(0.42, "#ffb258");
+  g.addColorStop(1, "#c33a31");
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 40, 50, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = "rgba(255,226,145,.98)";
+  ctx.lineWidth = 3;
+  for (const x of [-22, 0, 22]) {
+    ctx.beginPath();
+    ctx.ellipse(0, 0, Math.abs(x) + 8, 46, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = "#e6bc59";
+  ctx.fillRect(-22, -58, 44, 9);
+  ctx.fillRect(-22, 49, 44, 9);
+  ctx.strokeStyle = "#ffe08a";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, 58);
+  ctx.lineTo(0, 76);
+  ctx.stroke();
+  ctx.fillStyle = "#f4d982";
+  ctx.beginPath();
+  ctx.arc(0, 78, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
+}
+
+/** 五瓣梅花点纹理，用于新年树枝上的春日花簇。 */
+function makePlumTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 96;
+  const ctx = c.getContext("2d");
+  ctx.translate(48, 48);
+  ctx.shadowColor = "rgba(255,145,166,.85)";
+  ctx.shadowBlur = 8;
+  for (let i = 0; i < 5; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI * 2) / 5;
+    ctx.fillStyle = i % 2 ? "rgba(255,184,198,.95)" : "rgba(255,222,225,.98)";
+    ctx.beginPath();
+    ctx.ellipse(Math.cos(a) * 13, Math.sin(a) * 13, 11, 16, a + Math.PI / 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#f3cf68";
+  ctx.beginPath();
+  ctx.arc(0, 0, 6, 0, Math.PI * 2);
+  ctx.fill();
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.minFilter = THREE.LinearFilter;
@@ -502,16 +719,35 @@ function makeBeamTexture() {
   return tex;
 }
 
-function makeBackgroundTexture() {
+function makeBackgroundTexture(winter = false, newYear = false) {
   const c = document.createElement("canvas");
   c.width = c.height = 512;
   const ctx = c.getContext("2d");
   const g = ctx.createRadialGradient(256, 320, 20, 256, 256, 390);
-  g.addColorStop(0, "#0a1512");
+  if (newYear) {
+    g.addColorStop(0, "#10201c");
+    g.addColorStop(0.38, "#081113");
+    g.addColorStop(0.72, "#03070b"); g.addColorStop(1, "#02050a");
+  } else if (winter) {
+    g.addColorStop(0, "#172734");
+    g.addColorStop(0.42, "#0b1825");
+    g.addColorStop(1, "#030914");
+  } else {
+    g.addColorStop(0, "#0a1512");
   g.addColorStop(0.42, "#050a10");
   g.addColorStop(1, "#020308");
+  }
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 512, 512);
+  if (newYear) {
+    // 下方一抹暖橙余晖，避免整张夜空只剩暗红而产生压迫感。
+    const warm = ctx.createRadialGradient(256, 430, 8, 256, 420, 290);
+    warm.addColorStop(0, "rgba(255, 186, 96, .08)");
+    warm.addColorStop(0.42, "rgba(50, 87, 74, .07)");
+    warm.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = warm;
+    ctx.fillRect(0, 0, 512, 512);
+  }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -546,6 +782,12 @@ export function mountTreeScene(rootEl) {
   rootEl.innerHTML = `
     <canvas class="star-canvas"></canvas>
     <div class="scene-vignette" aria-hidden="true"></div>
+    <div class="clock-greeting" id="clockGreeting" aria-hidden="true">
+      <span class="cg-kicker">岁序春灯</span>
+      <strong>新年快乐！</strong>
+      <span class="cg-corner cg-tl" aria-hidden="true">新年快乐！</span>
+      <span class="cg-line" aria-hidden="true"></span>
+    </div>
     <div class="hotspots"></div>
     <div class="eco-tip" id="ecoTip" hidden></div>
     <div class="sel-class" id="selClass" hidden></div>
@@ -558,6 +800,7 @@ export function mountTreeScene(rootEl) {
     <button type="button" class="scene-settings-btn" id="ecoSetBtn" aria-label="场景设置" title="场景设置">⚙</button>
     <div class="scene-settings" id="ecoSetPanel" hidden>
       <div class="ss-title">场景设置</div>
+      <label class="ss-season-field"><span>时令主题</span><select id="ssSeasonTheme"><option value="none">🌸 春意盎然</option><option value="winter">❄ 冬日雪境</option><option value="newyear">🏮 岁序春灯</option></select></label>
       <label class="ss-tog"><input type="checkbox" id="ssShowTrunk" checked/> 显示树干/枝</label>
       <label class="ss-tog"><input type="checkbox" id="ssBloom" checked/> 树干 Bloom</label>
       <label>光晕强度 <input type="range" id="ssBloomS" min="0" max="0.8" step="0.02" value="0.12"/><em id="ssBloomSv">0.12</em></label>
@@ -568,55 +811,27 @@ export function mountTreeScene(rootEl) {
       <label>点数量 <input type="range" id="ssCount" min="4000" max="32000" step="1000" value="28000"/><em id="ssCountv">全量</em></label>
       <label>自转速度 <input type="range" id="ssSpin" min="0" max="0.6" step="0.01" value="0.08"/><em id="ssSpinv">0.08</em></label>
       <label class="ss-tog"><input type="checkbox" id="ssAuto" checked/> 自动旋转</label>
-      <div class="ss-sep"></div>
-      <div class="ss-title ss-ai-title">AI / API</div>
-      <div class="ss-ai">
-        <label>服务商
-          <select id="ssAiProvider">
-            <option value="glm">GLM（智谱）</option>
-            <option value="deepseek">DeepSeek</option>
-            <option value="mimo">MiMo</option>
-            <option value="custom">自定义（OpenAI 兼容）</option>
-          </select>
-        </label>
-        <label>Base URL
-          <input id="ssAiBase" type="text" spellcheck="false" placeholder="https://…"/>
-        </label>
-        <label>模型
-          <input id="ssAiModel" type="text" spellcheck="false" placeholder="glm-4.6"/>
-        </label>
-        <label>API Key
-          <input id="ssAiKey" type="password" autocomplete="off" spellcheck="false" placeholder="留空则不修改"/>
-        </label>
-        <div class="ss-ai-actions">
-          <button type="button" id="ssAiSave">保存</button>
-          <button type="button" id="ssAiTest">测试连接</button>
-        </div>
-        <p class="ss-ai-status" id="ssAiStatus">读取配置中…</p>
-      </div>
-      <div class="ss-sep"></div>
-      <div class="ss-title ss-ai-title">多模态 / 视觉模型</div>
-      <div class="ss-ai">
-        <label>视觉 Base URL
-          <input id="ssVisionBase" type="text" spellcheck="false" placeholder="留空复用上面的 Base URL"/>
-        </label>
-        <label>视觉模型
-          <input id="ssVisionModel" type="text" spellcheck="false" placeholder="如 glm-4v-plus / qwen-vl-max"/>
-        </label>
-        <label>视觉 API Key
-          <input id="ssVisionKey" type="password" autocomplete="off" spellcheck="false" placeholder="留空则不修改"/>
-        </label>
-        <div class="ss-ai-actions">
-          <button type="button" id="ssVisionTest">测试识图</button>
-          <button type="button" id="ssVisionClear">清除视觉 Key</button>
-        </div>
-        <p class="ss-ai-status" id="ssVisionStatus">留空表示复用上面的对话服务商</p>
-      </div>
       <button type="button" class="ss-close" id="ssClose">关闭</button>
     </div>
   `;
   const canvas = rootEl.querySelector("canvas");
+  const clockGreetingEl = rootEl.querySelector("#clockGreeting");
   const hotspotsEl = rootEl.querySelector(".hotspots");
+  let winterMode = false;
+  let newYearMode = false;
+  let backgroundNormal = null;
+  let backgroundWinter = null;
+  let backgroundNewYear = null;
+  let snowCapObj = null;
+  let snowCapMat = null;
+  let snowfallObj = null;
+  let snowfallMat = null;
+  let newYearGroup = null;
+  let newYearLanterns = [];
+  let newYearSkyLanterns = [];
+  let newYearFireworks = [];
+  let newYearCrackers = [];
+  let newYearPlumMat = null;
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -625,12 +840,16 @@ export function mountTreeScene(rootEl) {
     powerPreference: "high-performance",
   });
   renderer.setClearColor(0x03040a, 1);
-  const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+  // 渲染倍率由视口面积 + devicePixelRatio 自适应，不再写死 1.5。
+  let dpr = getAdaptiveDpr();
   renderer.setPixelRatio(dpr);
 
   const scene = new THREE.Scene();
   // 深空底色：中心极暗墨绿，边缘近黑；星野在它前面
-  scene.background = makeBackgroundTexture();
+  backgroundNormal = makeBackgroundTexture(false, false);
+  backgroundWinter = makeBackgroundTexture(true, false);
+  backgroundNewYear = makeBackgroundTexture(false, true);
+  scene.background = backgroundNormal;
   // 远景薄雾：密度大 → 近景也发灰糊（要「大空间」可再降）
   // 点云自定义 shader 不吃 fog，远景压亮在 STAR_FRAG 的 vFar 里做
   scene.fog = new THREE.FogExp2(0x03040a, 0.004);
@@ -704,79 +923,6 @@ export function mountTreeScene(rootEl) {
     camStart: null,
     lookStart: null,
   };
-
-  const reduceMotion = !!window.matchMedia?.("(prefers-reduced-motion: reduce)")
-    ?.matches;
-  const companion = createCompanion();
-  scene.add(companion.group);
-  // 待机 3D 分子视口出现时，小助手进入那个场景陪分子玩
-  window.addEventListener("eco:idle-3d", (e) => {
-    const viewer = e.detail?.viewer;
-    if (viewer) companion.enterIdleToy(viewer);
-  });
-  window.addEventListener("eco:idle-3d-hide", () => companion.exitIdleToy());
-  // 点小助手本体：第一次自动演示，之后弹出快捷方式
-  function toggleCompanionMenu() {
-    if (companion.isMenuOpen()) {
-      companion.hideMenu();
-      return;
-    }
-    const sel = selectedPoint();
-    if (!autoNarrateSeen) {
-      autoNarrateSeen = true;
-      try {
-        localStorage.setItem("eco-companion-auto-v1", "1");
-      } catch (_) {}
-      clearTimeout(autoNarrateTimer);
-      autoNarrateTimer = 0;
-      if (sel) startCompanionNarration();
-      else startCompanionTour();
-      return;
-    }
-    companion.showMenu(
-      sel
-        ? [
-            {
-              id: "reveal",
-              label: "介绍它",
-              hint: "飞到右侧，点开结构、分类和出处",
-              primary: true,
-            },
-            { id: "narrate", label: "简单讲讲", hint: "滑到右侧逐段念一遍" },
-            { id: "analyze", label: "快速分析", hint: "让 AI 分析这颗分子" },
-            { id: "tour", label: "带我逛逛", hint: "随机挑一颗分子讲讲" },
-            { id: "ask", label: "问问 AI", hint: "打开底部分析坞" },
-          ]
-        : [
-            {
-              id: "tour",
-              label: "带我逛逛",
-              hint: "随机挑一颗分子讲讲",
-              primary: true,
-            },
-            { id: "analyze", label: "快速分析", hint: "让 AI 分析当前视图" },
-            { id: "ask", label: "问问 AI", hint: "打开底部分析坞" },
-          ]
-    );
-  }
-  window.addEventListener("eco:companion-click", toggleCompanionMenu);
-  window.addEventListener("eco:companion-action", (e) => {
-    const action = e.detail?.action;
-    if (action === "reveal") startCompanionReveal();
-    else if (action === "analyze") quickAnalyze();
-    else if (action === "narrate") startCompanionNarration();
-    else if (action === "tour") startRandomCompanionNarration();
-    else if (action === "ask") {
-      window.dispatchEvent(new CustomEvent("eco:ai-open"));
-    }
-  });
-  // 详情卡里的「让小助手介绍」/旧版「让小助手讲讲」
-  window.addEventListener("eco:companion-reveal", () =>
-    startCompanionReveal()
-  );
-  window.addEventListener("eco:companion-narrate", () =>
-    startCompanionNarration()
-  );
 
   /** `~` 第一人称：指针锁定 + 隐藏光标；再按 `~` / Esc 退出 */
   let fpMode = false;
@@ -1007,8 +1153,8 @@ export function mountTreeScene(rootEl) {
   }
   window.addEventListener("keydown", (e) => {
     if (wasdTyping(e)) return;
-    // AI 对话框打开时，场景快捷键暂停，避免操作到后面的世界树
-    if (document.body.classList.contains("ai-dock-open")) return;
+    // 智能体视图下场景快捷键暂停，避免操作到看不见的世界树
+    if (document.body.classList.contains("mode-agent")) return;
     // `~`（Backquote）：开关第一人称
     if (e.code === "Backquote") {
       e.preventDefault();
@@ -1310,16 +1456,9 @@ export function mountTreeScene(rootEl) {
   let fauna = [];
   let t0 = performance.now();
   let raf = 0;
+  let suspended = false;
   let labelBoxes = [];
   let lastSel = null;
-  // 第一次选中分子时，小助手自动滑到右栏讲解；之后点它弹出快捷方式
-  let autoNarrateTimer = 0;
-  let randomNarrateTimer = 0;
-  let autoNarrateSeen = false;
-  try {
-    autoNarrateSeen =
-      localStorage.getItem("eco-companion-auto-v1") === "1";
-  } catch (_) {}
   let focusStarPos = null;
   // 缩到最远时暂时取消选中，重新放大后恢复
   let zoomRestoreId = null;
@@ -1354,7 +1493,6 @@ export function mountTreeScene(rootEl) {
   let selRipple = null;
   let selRippleStart = null;
   let lastInteraction = performance.now();
-  let wasGuiding = false;
   let leaves = [];
   let leafNext = 999;
   let leafGeo = null;
@@ -1400,6 +1538,14 @@ export function mountTreeScene(rootEl) {
   let clockRingRadius = 0;
   let clockHandsGroup = null;
   let clockHandMats = [];
+  let clockLeafMats = [];
+  let clockLeafMeshes = [];
+  let clockLeafTex = null;
+  let clockSnowTex = null;
+  let clockNewYearTex = null;
+  let clockVineMat = null;
+  let clockBudMat = null;
+  const clockHandCoreMats = [];
   let clockHub = null;
   // 校徽只作为点阵采样的遮罩，不渲染原图
   let clockEmblemMask = null;
@@ -1411,7 +1557,7 @@ export function mountTreeScene(rootEl) {
   function computeSideOffset() {
     const detail = document.querySelector(".detail");
     const right =
-      (detail ? detail.getBoundingClientRect().width : Math.min(440, W * 0.42)) +
+      (detail ? detail.offsetWidth : Math.min(440, W * 0.42)) +
       16;
     let left = 0;
     const mobile = window.matchMedia(
@@ -1419,16 +1565,47 @@ export function mountTreeScene(rootEl) {
     ).matches;
     if (!mobile) {
       const rail = document.querySelector(".explore-rail");
-      const rw = rail ? rail.getBoundingClientRect().width : 0;
+      const rw = rail ? rail.offsetWidth : 0;
       left = (rw || 0) + 16;
     }
     return (right - left) * 0.5;
   }
 
+  /** 点云 shader 用 uPixelRatio 把「CSS 像素」换算成 drawingBuffer 像素 */
+  function syncDprUniforms() {
+    for (const obj of [
+      structPts,
+      trunkPts,
+      otherPts,
+      flowPts,
+    ]) {
+      const mat = obj?.material;
+      if (mat?.uniforms?.uPixelRatio) mat.uniforms.uPixelRatio.value = dpr;
+    }
+    for (const mat of [
+      starfieldMat,
+      motesMat,
+      leafMat,
+      wormMat,
+    ]) {
+      if (mat?.uniforms?.uPixelRatio) mat.uniforms.uPixelRatio.value = dpr;
+    }
+  }
+
+  function applyDpr(next) {
+    const value = Math.max(1, next);
+    if (Math.abs(value - dpr) < 0.005) return;
+    dpr = value;
+    renderer.setPixelRatio(dpr);
+    syncDprUniforms();
+  }
+
   function resize() {
-    const rect = rootEl.getBoundingClientRect();
-    W = Math.max(320, Math.floor(rect.width || window.innerWidth));
-    H = Math.max(320, Math.floor(rect.height || window.innerHeight));
+    W = Math.max(320, Math.floor(rootEl.clientWidth || window.innerWidth));
+    H = Math.max(320, Math.floor(rootEl.clientHeight || window.innerHeight));
+    // 视口越大，单帧像素越多；这里按像素预算回退倍率，
+    // 跨屏拖动 / 浏览器缩放后也会重新计算。
+    applyDpr(getAdaptiveDpr(W, H));
     camera.aspect = W / H;
     // 左右两侧面板常驻：把树心放到可显示区域正中；闲置留白时回到画面中心
     sideOffset = computeSideOffset();
@@ -1446,14 +1623,7 @@ export function mountTreeScene(rootEl) {
     canvas.style.width = W + "px";
     canvas.style.height = H + "px";
     setupComposer(W, H);
-    if (structPts) structPts.material.uniforms.uPixelRatio.value = dpr;
-    if (trunkPts) trunkPts.material.uniforms.uPixelRatio.value = dpr;
-    if (otherPts) otherPts.material.uniforms.uPixelRatio.value = dpr;
-    if (flowPts) flowPts.material.uniforms.uPixelRatio.value = dpr;
-    if (starfieldMat) starfieldMat.uniforms.uPixelRatio.value = dpr;
-    if (motesMat) motesMat.uniforms.uPixelRatio.value = dpr;
-    if (leafMat) leafMat.uniforms.uPixelRatio.value = dpr;
-    if (wormMat) wormMat.uniforms.uPixelRatio.value = dpr;
+    syncDprUniforms();
   }
 
   function spawnFlow(rnd) {
@@ -1500,7 +1670,73 @@ export function mountTreeScene(rootEl) {
     return new THREE.Vector3(x, y, z);
   }
 
+  /** 产物星颜色：冬季把树冠渐变到冰蓝白，用独立雪冠层再强化积雪细节。 */
+  function productColor(s) {
+    const layerC = LAYER_COLOR[s.layer] || LAYER_COLOR.canopy;
+    const kindC = KINGDOM_COLOR[s.kingdom] || layerC;
+    const mix =
+      s.layer === "rhizosphere" || s.layer === "soil"
+        ? 0.06
+        : s.kind === "featured"
+          ? 0.32
+          : 0.22;
+    const c = layerC.clone().lerp(kindC, mix);
+    let bright =
+      (s.kind === "featured" ? 1.1 : s.kind === "lotus" ? 0.72 : 0.85) *
+      set.bright;
+    if (s.layer === "trunk") {
+      if (s.part === "core" || s.part === "limb") bright *= 0.6;
+      else if (s.part === "twig") bright *= 1.25;
+      else bright *= 0.75;
+    }
+    if (s.layer === "rhizosphere") bright *= 1.4;
+    if (s.layer === "soil") bright *= 0.55;
+    if (newYearMode) {
+      // 岁序春灯：暖金灯火为主，朱红与常青绿只做节庆点缀。
+      if (s.layer === "canopy") {        c.lerp(NEWYEAR_JADE_COLOR, 0.26);
+        c.lerp(NEWYEAR_GOLD_COLOR, 0.12);
+        c.lerp(NEWYEAR_EMBER_COLOR, 0.04);        bright *= s.kind === "featured" ? 0.45 : 0.4;
+      } else if (s.layer === "trunk") {
+        c.lerp(NEWYEAR_GOLD_COLOR, 0.12);
+        c.lerp(NEWYEAR_EMBER_COLOR, 0.05);        bright *= 0.24;
+      } else if (s.layer === "rhizosphere" || s.layer === "soil") {
+        c.lerp(NEWYEAR_GOLD_COLOR, 0.12);
+        c.lerp(NEWYEAR_EMBER_COLOR, 0.02);        bright *= 0.28;
+      } else {
+        c.lerp(NEWYEAR_GOLD_COLOR, 0.1);
+        c.lerp(NEWYEAR_EMBER_COLOR, 0.02);        bright *= 0.3;
+      }
+    } else if (winterMode) {
+      if (s.layer === "canopy") {
+        c.lerp(WINTER_LEAF_COLOR, 0.43);
+        bright *= 1.12;
+      } else if (s.layer === "sky") {
+        c.lerp(WINTER_LEAF_COLOR, 0.3);
+        bright *= 1.06;
+      } else if (s.layer === "trunk") {
+        c.lerp(WINTER_BARK_COLOR, 0.24);
+      } else {
+        c.lerp(WINTER_BARK_COLOR, 0.08);
+      }
+    }
+    return { r: c.r * bright, g: c.g * bright, b: c.b * bright };
+  }
+
   function rebuild() {
+    if (newYearGroup) {
+      scene.remove(newYearGroup);
+      newYearGroup.traverse((obj) => {
+        obj.geometry?.dispose?.();
+        obj.material?.map?.dispose?.();
+        obj.material?.dispose?.();
+      });
+      newYearGroup = null;
+      newYearLanterns = [];
+      newYearSkyLanterns = [];
+      newYearFireworks = [];
+      newYearCrackers = [];
+      newYearPlumMat = null;
+    }
     for (const o of [structPts, productPts, trunkPts, otherPts, flowPts]) {
       if (!o) continue;
       scene.remove(o.points);
@@ -1603,49 +1839,24 @@ export function mountTreeScene(rootEl) {
       pp[i * 3 + 1] = s.pos.y;
       pp[i * 3 + 2] = s.pos.z;
       pr[i] = revealOrder(s);
-      // 层色为主（树形可读）+ 类群微混（不呆板）
-      const layerC = LAYER_COLOR[s.layer] || LAYER_COLOR.canopy;
-      const kindC = KINGDOM_COLOR[s.kingdom] || layerC;
-      // 根/土几乎不跟类群绿混，避免发绿
-      const mix =
-        s.layer === "rhizosphere" || s.layer === "soil"
-          ? 0.06
-          : s.kind === "featured"
-            ? 0.32
-            : 0.22;
-      const c = layerC.clone().lerp(kindC, mix);
-      let bright =
-        (s.kind === "featured" ? 1.1 : s.kind === "lotus" ? 0.72 : 0.85) *
-        set.bright;
-      if (s.layer === "trunk") {
-        if (!set.showTrunk) {
-          ps[i] = 0;
-          pg[i] = 0;
-          continue;
-        }
-        // 主干/主枝降约 40%，次级分枝提亮
-        if (s.part === "core" || s.part === "limb") {
-          bright *= 0.6;
-          pg[i] *= 0.55;
-        } else if (s.part === "twig") {
-          bright *= 1.25;
-          pg[i] *= 1.15;
-        } else {
-          bright *= 0.75;
-          pg[i] *= 0.7;
-        }
+      if (s.layer === "trunk" && !set.showTrunk) {
+        ps[i] = 0;
+        pg[i] = 0;
+        continue;
       }
-      if (s.layer === "rhizosphere") {
-        bright *= 1.4;
-        pg[i] *= 1.3;
-      }
-      if (s.layer === "soil") bright *= 0.55;
-      pc[i * 3] = c.r * bright;
-      pc[i * 3 + 1] = c.g * bright;
-      pc[i * 3 + 2] = c.b * bright;
+      const tint = productColor(s);
+      pc[i * 3] = tint.r;
+      pc[i * 3 + 1] = tint.g;
+      pc[i * 3 + 2] = tint.b;
       ps[i] = s.kind === "featured" ? 1.2 : s.kind === "lotus" ? 0.55 : 0.48;
       pd[i] = (i * 0.6180339887) % 1;
       pg[i] = s.kind === "featured" ? 0.9 : s.kind === "lotus" ? 0.42 : 0.4;
+      if (s.layer === "trunk") {
+        if (s.part === "core" || s.part === "limb") pg[i] *= 0.55;
+        else if (s.part === "twig") pg[i] *= 1.15;
+        else pg[i] *= 0.7;
+      }
+      if (s.layer === "rhizosphere") pg[i] *= 1.3;
       if (s.layer === "soil") pg[i] *= 0.55;
       // 产物星必须贴静态坐标：shader 沉浮会让树冠绿点「看得见点不着」，
       // 连线也从虚空发出。运动只留给运输光/事件/土壤生物。
@@ -1762,6 +1973,9 @@ export function mountTreeScene(rootEl) {
         return { ...s, el: btn };
       });
   }
+
+  if (winterMode) buildWinterLayers();
+  if (newYearMode) buildNewYearLayers();
 
   /** 神性氛围：星野、光尘、冠层光环、天光柱、二十四节气地环、选中光环 */
   function buildAmbient() {
@@ -2139,6 +2353,9 @@ export function mountTreeScene(rootEl) {
     const handLeafGeo = new THREE.PlaneGeometry(1, 1);
     handLeafGeo.rotateX(-Math.PI / 2);
     const handLeafTex = makeLeafTexture();
+    clockLeafTex = handLeafTex;
+    clockSnowTex = makeSnowflakeTexture();
+    clockNewYearTex = makePlumTexture();
     const handLeafMats = [
       new THREE.MeshBasicMaterial({
         map: handLeafTex,
@@ -2147,6 +2364,7 @@ export function mountTreeScene(rootEl) {
         opacity: 0,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        depthTest: false,
         side: THREE.DoubleSide,
         fog: false,
       }),
@@ -2157,6 +2375,7 @@ export function mountTreeScene(rootEl) {
         opacity: 0,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        depthTest: false,
         side: THREE.DoubleSide,
         fog: false,
       }),
@@ -2238,7 +2457,10 @@ export function mountTreeScene(rootEl) {
         );
         const lw = ringR * (0.025 + Math.random() * 0.008);
         const lh = lw * (1.9 + Math.random() * 0.5);
-        leaf.scale.set(lw, 1, lh);
+        const displaySize = winterMode ? lw * 1.55 : lh;
+        leaf.scale.set(lw, 1, displaySize);
+        leaf.userData.clockLeafW = lw;
+        leaf.userData.clockLeafH = lh;
         leaf.position.set(
           Math.sin(a) * amp * 1.08,
           Math.cos(a) * amp * 0.55 + 0.06,
@@ -2267,6 +2489,7 @@ export function mountTreeScene(rootEl) {
 
       clockHandsGroup.add(pivot);
       clockHandMats.push({ mat: hm, base: baseOpacity });
+      clockHandCoreMats.push({ mat: hm, base: color });
       return pivot;
     }
     clockHandsGroup.userData.hour = makeClockHand(
@@ -2576,6 +2799,348 @@ export function mountTreeScene(rootEl) {
         if (d && Array.isArray(d.items)) alkanePool = d.items;
       })
       .catch(() => {});
+  }
+
+  /** 构建雪冠与飘雪；只在第一次进入冬境时创建，后续切换仅改 visible。 */
+  function buildWinterLayers() {
+    if (snowCapObj && snowfallObj) return;
+    if (!built || !productStars.length) return;
+    const scale = WORLD_SCALE * TREE_VOLUME;
+    const g = built.crown;
+    const crownR = g.R * scale;
+    const crownY = g.CY * scale;
+    const groundY = -0.52 * scale;
+    const crownCanopy = productStars.filter((s) => s.layer === "canopy");
+    const capRnd = mulberry32(20251225);
+    const step = Math.max(1, Math.floor(crownCanopy.length / (weak ? 3200 : 9000)));
+    const capCount = Math.ceil(crownCanopy.length / step);
+    const cp = new Float32Array(capCount * 3);
+    const cc = new Float32Array(capCount * 3);
+    const cs = new Float32Array(capCount);
+    const cd = new Float32Array(capCount);
+    let n = 0;
+    for (let i = 0; i < crownCanopy.length && n < capCount; i += step) {
+      const s = crownCanopy[i];
+      const rad = Math.hypot(s.pos.x, s.pos.z) || 1;
+      const outward = 0.18 + capRnd() * 0.48;
+      cp[n * 3] = s.pos.x + (s.pos.x / rad) * outward + (capRnd() - 0.5) * 0.26;
+      cp[n * 3 + 1] = s.pos.y + 0.18 + capRnd() * 0.82;
+      cp[n * 3 + 2] = s.pos.z + (s.pos.z / rad) * outward + (capRnd() - 0.5) * 0.26;
+      const warm = capRnd() < 0.09;
+      cc[n * 3] = warm ? 1.0 : 0.82 + capRnd() * 0.16;
+      cc[n * 3 + 1] = warm ? 0.9 : 0.92 + capRnd() * 0.08;
+      cc[n * 3 + 2] = warm ? 0.72 : 1.0;
+      cs[n] = 1.55 + capRnd() * 2.7;
+      cd[n] = capRnd();
+      n++;
+    }
+    const capGeo = new THREE.BufferGeometry();
+    capGeo.setAttribute("position", new THREE.BufferAttribute(cp, 3));
+    capGeo.setAttribute("aColor", new THREE.BufferAttribute(cc, 3));
+    capGeo.setAttribute("aSize", new THREE.BufferAttribute(cs, 1));
+    capGeo.setAttribute("aSeed", new THREE.BufferAttribute(cd, 1));
+    snowCapMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+      uniforms: { uTime: { value: 0 }, uPixelRatio: { value: dpr }, uFade: { value: 0 } },
+      vertexShader: SNOW_CAP_VERT,
+      fragmentShader: SNOW_CAP_FRAG,
+    });
+    snowCapObj = new THREE.Points(capGeo, snowCapMat);
+    snowCapObj.frustumCulled = false;
+    snowCapObj.renderOrder = 3;
+    snowCapObj.visible = false;
+    scene.add(snowCapObj);
+
+    const snowN = weak ? 360 : 820;
+    const fp = new Float32Array(snowN * 3);
+    const fc = new Float32Array(snowN * 3);
+    const fs = new Float32Array(snowN);
+    const fd = new Float32Array(snowN);
+    const span = crownY + crownR * 1.7 - (groundY - 12);
+    for (let i = 0; i < snowN; i++) {
+      const a = capRnd() * Math.PI * 2;
+      const r = crownR * (0.15 + 2.2 * Math.sqrt(capRnd()));
+      fp[i * 3] = Math.cos(a) * r;
+      fp[i * 3 + 1] = capRnd() * span;
+      fp[i * 3 + 2] = Math.sin(a) * r;
+      const tint = 0.88 + capRnd() * 0.12;
+      fc[i * 3] = tint;
+      fc[i * 3 + 1] = Math.min(1, tint + 0.04);
+      fc[i * 3 + 2] = 1;
+      fs[i] = 1.9 + capRnd() * 4.0;
+      fd[i] = capRnd();
+    }
+    const fallGeo = new THREE.BufferGeometry();
+    fallGeo.setAttribute("position", new THREE.BufferAttribute(fp, 3));
+    fallGeo.setAttribute("aColor", new THREE.BufferAttribute(fc, 3));
+    fallGeo.setAttribute("aSize", new THREE.BufferAttribute(fs, 1));
+    fallGeo.setAttribute("aSeed", new THREE.BufferAttribute(fd, 1));
+    snowfallMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uPixelRatio: { value: dpr },
+        uMinY: { value: groundY - 12 },
+        uSpan: { value: span },
+        uFade: { value: 0 },
+      },
+      vertexShader: SNOWFALL_VERT,
+      fragmentShader: SNOWFALL_FRAG,
+    });
+    snowfallObj = new THREE.Points(fallGeo, snowfallMat);
+    snowfallObj.frustumCulled = false;
+    snowfallObj.renderOrder = 4;
+    snowfallObj.visible = false;
+    scene.add(snowfallObj);
+  }
+
+  /** 新年组合主题：梅花、星火、孔明灯与烟花。 */
+  function buildNewYearLayers() {
+    if (newYearGroup) return;
+    if (!built || !productStars.length) return;
+    const scale = WORLD_SCALE * TREE_VOLUME;
+    const g = built.crown;
+    const crownR = g.R * scale;
+    const crownY = g.CY * scale;
+    const groundY = -0.52 * scale;
+    const rnd = mulberry32(20270101);
+    const canopy = productStars.filter((s) => s.layer === "canopy");
+    if (!canopy.length) return;
+    newYearGroup = new THREE.Group();
+    newYearGroup.visible = false;
+    scene.add(newYearGroup);
+
+    const lanternTex = makeLanternTexture();
+    newYearLanterns = [];
+
+    const skyCount = weak ? 5 : 9;
+    newYearSkyLanterns = [];
+    for (let i = 0; i < skyCount; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: lanternTex,
+        color: 0xffd39a,
+        transparent: true,
+        opacity: 0.56,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        fog: false,
+      });
+      const sky = new THREE.Sprite(mat);
+      const a = rnd() * Math.PI * 2;
+      const r = crownR * (1.35 + rnd() * 1.25);
+      const size = crownR * (0.044 + rnd() * 0.025);
+      sky.scale.set(size * 0.72, size, 1);
+      sky.position.set(Math.cos(a) * r, crownY + (rnd() - 0.5) * crownR * 1.8, Math.sin(a) * r);
+      sky.userData.baseX = sky.position.x;
+      sky.userData.baseZ = sky.position.z;
+      sky.userData.minY = groundY + 8;
+      sky.userData.maxY = crownY + crownR * 1.8;
+      sky.userData.span = sky.userData.maxY - sky.userData.minY;
+      sky.userData.start = rnd() * sky.userData.span;
+      sky.userData.speed = 1.2 + rnd() * 1.8;
+      sky.userData.phase = rnd() * Math.PI * 2;
+      sky.renderOrder = 1;
+      newYearGroup.add(sky);
+      newYearSkyLanterns.push(sky);
+    }
+
+    const burstN = weak ? 3 : 5;
+    const burstPoints = weak ? 62 : 96;
+    newYearFireworks = [];
+    for (let b = 0; b < burstN; b++) {
+      const positions = new Float32Array(burstPoints * 3);
+      const colors = new Float32Array(burstPoints * 3);
+      const dirs = new Float32Array(burstPoints * 3);
+      for (let i = 0; i < burstPoints; i++) {
+        const theta = rnd() * Math.PI * 2;
+        const phi = Math.acos(2 * rnd() - 1);
+        const speed = 0.55 + rnd() * 0.75;
+        dirs[i * 3] = Math.sin(phi) * Math.cos(theta) * speed;
+        dirs[i * 3 + 1] = Math.cos(phi) * speed;
+        dirs[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * speed;
+        const gold = rnd() < 0.48;
+        colors[i * 3] = 1;
+        colors[i * 3 + 1] = gold ? 0.78 + rnd() * 0.15 : 0.3 + rnd() * 0.14;
+        colors[i * 3 + 2] = gold ? 0.3 : 0.07;
+      }
+      const geo = new THREE.BufferGeometry();
+      const posAttr = new THREE.BufferAttribute(positions, 3);
+      geo.setAttribute("position", posAttr);
+      geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      const mat = new THREE.PointsMaterial({
+        map: glowTex || makeGlowTexture(),
+        size: crownR * 0.038,
+        transparent: true,
+        opacity: 0,
+        vertexColors: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        sizeAttenuation: true,
+        fog: false,
+      });
+      const points = new THREE.Points(geo, mat);
+      points.frustumCulled = false;
+      points.renderOrder = 2;
+      newYearGroup.add(points);
+      newYearFireworks.push({
+        points,
+        mat,
+        positions,
+        posAttr,
+        dirs,
+        age: -0.2 - rnd() * 2.8,
+        duration: 1.9 + rnd() * 0.8,
+        radius: crownR * (0.5 + rnd() * 0.55),
+        origin: new THREE.Vector3(),
+      });
+    }
+
+    const crackerN = weak ? 2 : 4;
+    const crackerPoints = weak ? 30 : 48;
+    newYearCrackers = [];
+    for (let c = 0; c < crackerN; c++) {
+      const positions = new Float32Array(crackerPoints * 3);
+      const colors = new Float32Array(crackerPoints * 3);
+      const dirs = new Float32Array(crackerPoints * 3);
+      for (let i = 0; i < crackerPoints; i++) {
+        const theta = rnd() * Math.PI * 2;
+        dirs[i * 3] = Math.cos(theta) * (0.25 + rnd() * 0.6);
+        dirs[i * 3 + 1] = 0.55 + rnd() * 0.9;
+        dirs[i * 3 + 2] = Math.sin(theta) * (0.25 + rnd() * 0.6);
+        const gold = rnd() < 0.4;
+        colors[i * 3] = 1;
+        colors[i * 3 + 1] = gold ? 0.76 + rnd() * 0.18 : 0.27 + rnd() * 0.16;
+        colors[i * 3 + 2] = gold ? 0.3 : 0.06;
+      }
+      const geo = new THREE.BufferGeometry();
+      const posAttr = new THREE.BufferAttribute(positions, 3);
+      geo.setAttribute("position", posAttr);
+      geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      const mat = new THREE.PointsMaterial({
+        map: glowTex || makeGlowTexture(),
+        size: crownR * 0.034,
+        transparent: true,
+        opacity: 0,
+        vertexColors: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        sizeAttenuation: true,
+        fog: false,
+      });
+      const points = new THREE.Points(geo, mat);
+      points.frustumCulled = false;
+      points.renderOrder = 4;
+      newYearGroup.add(points);
+      newYearCrackers.push({
+        points,
+        mat,
+        positions,
+        posAttr,
+        dirs,
+        age: -0.7 - rnd() * 2.8,
+        duration: 0.62 + rnd() * 0.35,
+        radius: crownR * (0.2 + rnd() * 0.24),
+        origin: new THREE.Vector3(),
+        side: c % 2 ? 1 : -1,
+        started: false,
+      });
+    }
+    const plumCount = weak ? 480 : 1200;
+    const pp = new Float32Array(plumCount * 3);
+    const pc = new Float32Array(plumCount * 3);
+    for (let i = 0; i < plumCount; i++) {
+      const s = canopy[Math.floor(rnd() * canopy.length)];
+      const rad = Math.hypot(s.pos.x, s.pos.z) || 1;
+      pp[i * 3] = s.pos.x + (s.pos.x / rad) * rnd() * crownR * 0.12;
+      pp[i * 3 + 1] = s.pos.y + (rnd() - 0.45) * crownR * 0.16;
+      pp[i * 3 + 2] = s.pos.z + (s.pos.z / rad) * rnd() * crownR * 0.12;
+      const warm = rnd() < 0.24;
+      pc[i * 3] = warm ? 1 : 0.92;
+      pc[i * 3 + 1] = warm ? 0.72 : 0.16 + rnd() * 0.08;
+      pc[i * 3 + 2] = warm ? 0.22 : 0.055 + rnd() * 0.04;
+    }
+    const plumGeo = new THREE.BufferGeometry();
+    plumGeo.setAttribute("position", new THREE.BufferAttribute(pp, 3));
+    plumGeo.setAttribute("aColor", new THREE.BufferAttribute(pc, 3));
+    newYearPlumMat = new THREE.PointsMaterial({
+      map: makePlumTexture(),
+      size: crownR * (weak ? 0.035 : 0.027),
+      transparent: true,
+      opacity: 0.88,
+      vertexColors: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      sizeAttenuation: true,
+      fog: false,
+    });
+    const plums = new THREE.Points(plumGeo, newYearPlumMat);
+    plums.frustumCulled = false;
+    plums.renderOrder = 4;
+    newYearGroup.add(plums);
+
+    const sparkCount = weak ? 260 : 640;
+    const sp = new Float32Array(sparkCount * 3);
+    const sc = new Float32Array(sparkCount * 3);
+    for (let i = 0; i < sparkCount; i++) {
+      const a = rnd() * Math.PI * 2;
+      const r = crownR * (0.2 + 1.12 * Math.sqrt(rnd()));
+      sp[i * 3] = Math.cos(a) * r;
+      sp[i * 3 + 1] = crownY + (rnd() * 2 - 1) * g.half * scale * 1.2;
+      sp[i * 3 + 2] = Math.sin(a) * r;
+      const gold = rnd() < 0.42;
+      sc[i * 3] = 1;
+      sc[i * 3 + 1] = gold ? 0.74 + rnd() * 0.16 : 0.28;
+      sc[i * 3 + 2] = gold ? 0.25 : 0.08;
+    }
+    const sparkGeo = new THREE.BufferGeometry();
+    sparkGeo.setAttribute("position", new THREE.BufferAttribute(sp, 3));
+    sparkGeo.setAttribute("aColor", new THREE.BufferAttribute(sc, 3));
+    const sparkMat = new THREE.PointsMaterial({
+      map: glowTex || makeGlowTexture(),
+      size: crownR * 0.022,
+      transparent: true,
+      opacity: 0.72,
+      vertexColors: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      sizeAttenuation: true,
+      fog: false,
+    });
+    const sparks = new THREE.Points(sparkGeo, sparkMat);
+    sparks.frustumCulled = false;
+    sparks.renderOrder = 3;
+    newYearGroup.add(sparks);
+  }
+
+  function refreshWinterColors() {
+    const paint = (layer, idxList) => {
+      if (!layer?.geometry?.attributes?.aColor) return;
+      const colors = layer.geometry.attributes.aColor;
+      for (let k = 0; k < idxList.length; k++) {
+        const s = productStars[idxList[k]];
+        if (!s) continue;
+        const tint = productColor(s);
+        colors.setXYZ(k, tint.r, tint.g, tint.b);
+      }
+      colors.needsUpdate = true;
+    };
+    paint(trunkPts, splitTrunkIdx);
+    paint(otherPts, splitOtherIdx);
+    if (leafGeo?.attributes?.aColor) {
+      const colors = leafGeo.attributes.aColor;
+      const palette = winterMode ? LEAF_COLORS.winter : newYearMode ? LEAF_COLORS.newyear : LEAF_COLORS.normal;
+      for (let i = 0; i < colors.count; i++) {
+        const c = palette[i % palette.length];
+        colors.setXYZ(i, c[0], c[1], c[2]);
+      }
+      colors.needsUpdate = true;
+    }
   }
 
   function spawnLeaf(leaf) {
@@ -3064,6 +3629,12 @@ export function mountTreeScene(rootEl) {
 
     if (clockWanted) cam.auto = false;
     const e = clockAmount;
+    if (clockGreetingEl) {
+      const greetingOn = newYearMode && clockWanted > 0 && e > 0.48;
+      clockGreetingEl.classList.toggle("has-selection", !!idleIntroPoint);
+      clockGreetingEl.classList.toggle("is-on", greetingOn);
+      clockGreetingEl.setAttribute("aria-hidden", greetingOn ? "false" : "true");
+    }
     const ee = e * e * (3 - 2 * e);
 
     if (solarRing && clockPrepared) {
@@ -3179,6 +3750,8 @@ export function mountTreeScene(rootEl) {
     idleClockPending = false;
     idleIntroShown = false;
     if (clockWanted) clockWanted = 0;
+    clockGreetingEl?.classList.remove("is-on");
+    clockGreetingEl?.setAttribute("aria-hidden", "true");
     // 即刻恢复浏览筛选；钟表剩余退场动画不再强制全部点
     setKingdomGlow();
     window.dispatchEvent(new CustomEvent("eco:idle-intro-hide"));
@@ -3644,36 +4217,15 @@ export function mountTreeScene(rootEl) {
             glows.setX(k, glows.getX(k) * 1.15);
           }
         }
-        const layerC = LAYER_COLOR[s.layer] || LAYER_COLOR.canopy;
-        const kindC = KINGDOM_COLOR[s.kingdom] || layerC;
-        const mix =
-          s.layer === "rhizosphere" || s.layer === "soil"
-            ? 0.06
-            : s.kind === "featured"
-              ? 0.32
-              : 0.22;
-        const c = layerC.clone().lerp(kindC, mix);
-        let bright =
-          (s.kind === "featured" ? 1.1 : s.kind === "lotus" ? 0.72 : 0.85) *
-          set.bright *
-          (vis ? 1 : 0.08) *
-          (sel ? 1.2 : 1);
-        if (s.layer === "trunk") {
-          if (!forceAll && !set.showTrunk) {
-            sizes.setX(k, 0);
-            glows.setX(k, 0);
-            cols.setXYZ(k, 0, 0, 0);
-            continue;
-          }
-          if (s.part === "core" || s.part === "limb") bright *= 0.6;
-          else if (s.part === "twig") bright *= 1.25;
-          else bright *= 0.75;
+        if (s.layer === "trunk" && !forceAll && !set.showTrunk) {
+          sizes.setX(k, 0);
+          glows.setX(k, 0);
+          cols.setXYZ(k, 0, 0, 0);
+          continue;
         }
-        if (s.layer === "rhizosphere") {
-          bright *= 1.4;
-        }
-        if (s.layer === "soil") bright *= 0.55;
-        cols.setXYZ(k, c.r * bright, c.g * bright, c.b * bright);
+        const tint = productColor(s);
+        const factor = (vis ? 1 : 0.08) * (sel ? 1.2 : 1);
+        cols.setXYZ(k, tint.r * factor, tint.g * factor, tint.b * factor);
       }
       sizes.needsUpdate = true;
       glows.needsUpdate = true;
@@ -4354,74 +4906,12 @@ export function mountTreeScene(rootEl) {
 
   let last = 0;
   let frameN = 0;
-  let guideDrag = null;
-  let guideScroll = null;
-
-  /** 导览里“拖动世界树”的镜头动画 */
-  function startGuideDrag() {
-    guideDrag = {
-      t0: performance.now(),
-      dur: 2200,
-      yaw0: cam.yaw,
-      dyaw: 0.62,
-      pitch0: cam.pitch,
-      dpitch: 0.04,
-    };
-    cam.auto = false;
-  }
-
-  /** 导览里“拖动右侧页面”的滚动动画（比原生 smooth 更像被拉着走） */
-  function guideScrollTo(top, dur = 950) {
-    const detail = document.querySelector(".detail");
-    if (!detail) return;
-    guideScroll = {
-      el: detail,
-      from: detail.scrollTop,
-      to: Math.max(0, Math.min(detail.scrollHeight - detail.clientHeight, top)),
-      t0: performance.now(),
-      dur,
-    };
-  }
-
-  /** 某个详情区块滚到视口顶部需要的 scrollTop */
-  function sectionScrollTop(detail, node) {
-    if (!detail || !node) return 0;
-    return (
-      detail.scrollTop +
-      node.getBoundingClientRect().top -
-      detail.getBoundingClientRect().top -
-      14
-    );
-  }
-
-  function sectionByTitle(detail, re) {
-    if (!detail) return null;
-    return (
-      Array.from(detail.querySelectorAll(".mol-section")).find((s) =>
-        re.test(s.querySelector("h3")?.textContent || "")
-      ) || null
-    );
-  }
-
-  /** 小助手“点”界面时的落点特效：一圈涟漪 + 目标区块短暂高亮 */
-  function companionTapFx(el) {
-    if (!el || !el.isConnected) return;
-    const r = el.getBoundingClientRect();
-    if (r.width < 2 && r.height < 2) return;
-    const x = Math.max(10, Math.min(W - 10, r.left + Math.min(26, r.width * 0.5)));
-    const y = Math.max(10, Math.min(H - 10, r.top + Math.min(18, r.height * 0.5)));
-    const ring = document.createElement("div");
-    ring.className = "companion-tap-ring";
-    ring.style.left = `${x}px`;
-    ring.style.top = `${y}px`;
-    document.body.appendChild(ring);
-    setTimeout(() => ring.remove(), 950);
-    el.classList.remove("companion-focus");
-    void el.offsetWidth;
-    el.classList.add("companion-focus");
-    setTimeout(() => el.classList.remove("companion-focus"), 1900);
-  }
   function tick(ts) {
+    // 智能体视图打开时只续上 RAF，不渲染世界树
+    if (suspended) {
+      raf = requestAnimationFrame(tick);
+      return;
+    }
     if (!last) last = ts;
     const dt = Math.min(0.05, (ts - last) / 1000);
     last = ts;
@@ -4518,52 +5008,10 @@ export function mountTreeScene(rootEl) {
       }
     }
 
-    if (guideDrag) {
-      const u = Math.min(
-        1,
-        (performance.now() - guideDrag.t0) / guideDrag.dur
-      );
-      const e = u * u * (3 - 2 * u);
-      cam.yaw = guideDrag.yaw0 + guideDrag.dyaw * e;
-      cam.pitch = Math.max(
-        -PITCH_LIM,
-        Math.min(PITCH_LIM, guideDrag.pitch0 + guideDrag.dpitch * e)
-      );
-      if (u >= 1) {
-        guideDrag = null;
-        if (set.autoRotate) cam.auto = true;
-      }
-    }
-
-    if (guideScroll) {
-      const u = Math.min(
-        1,
-        (performance.now() - guideScroll.t0) / guideScroll.dur
-      );
-      const e = u * u * (3 - 2 * u);
-      guideScroll.el.scrollTop =
-        guideScroll.from + (guideScroll.to - guideScroll.from) * e;
-      if (u >= 1) guideScroll = null;
-    }
-
     applyCamera();
     updateFlow(dt);
 
     const t = now;
-    // 苯环小助手：平时在左下视野；待机 3D 分子出现时进入那个视口
-    if (companion.isIdleToy()) {
-      companion.updateIdleToy(dt, t);
-    } else {
-      if (introDone && !companion.visible) companion.show();
-      companion.update(dt, t, {
-        camera,
-        width: W,
-        height: H,
-        camDist: cam.dist,
-        idle: document.body.classList.contains("idle"),
-        reduceMotion,
-      });
-    }
     // 世界树整体呼吸：约 8 秒一轮，只改 shader uniform / 透明度
     const breath = 0.5 + 0.5 * Math.sin(t * ((Math.PI * 2) / 8));
     const pulse = 0.94 + 0.08 * breath;
@@ -4575,6 +5023,86 @@ export function mountTreeScene(rootEl) {
     }
     updateLeaves(dt, t);
     updateWorms(dt, t);
+    if (newYearGroup) newYearGroup.visible = newYearMode && (introDone || introReveal > 0.68);
+    if (newYearGroup?.visible) {
+      for (const lantern of newYearLanterns) {
+        lantern.position.y = lantern.userData.baseY + Math.sin(t * 0.7 + lantern.userData.phase) * 0.35;
+        if (lantern.userData.halo) lantern.userData.halo.position.y = lantern.position.y;
+      }
+      for (const sky of newYearSkyLanterns) {
+        const u = sky.userData;
+        sky.position.y = u.minY + ((u.start + t * u.speed) % u.span);
+        sky.position.x = u.baseX + Math.sin(t * 0.18 + u.phase) * 2.2;
+        sky.position.z = u.baseZ + Math.cos(t * 0.14 + u.phase) * 1.8;
+      }
+      const nyCrown = built?.crown;
+      const nyScale = WORLD_SCALE * TREE_VOLUME;
+      const nyCrownR = nyCrown ? nyCrown.R * nyScale : 20;
+      const nyCrownY = nyCrown ? nyCrown.CY * nyScale : 20;
+      const nyGroundY = nyCrownY - nyCrownR * 1.22;
+      for (const burst of newYearFireworks) {
+        burst.age += dt;
+        if (burst.age < 0) {
+          burst.mat.opacity = 0;
+          continue;
+        }
+        if (burst.age >= burst.duration) {
+          burst.age = -3.5 - Math.random() * 4.5;
+          burst.mat.opacity = 0;
+          burst.started = false;
+          continue;
+        }
+        if (!burst.started) {
+          burst.started = true;
+          burst.origin.set(
+            (Math.random() - 0.5) * nyCrownR * 1.5,
+            nyCrownY + nyCrownR * (0.5 + Math.random() * 0.75),
+            (Math.random() - 0.5) * nyCrownR * 1.8
+          );
+        }
+        const p01 = burst.age / burst.duration;
+        const radius = burst.radius * (1 - Math.pow(1 - p01, 3));
+        for (let i = 0; i < burst.dirs.length / 3; i++) {
+          burst.positions[i * 3] = burst.origin.x + burst.dirs[i * 3] * radius;
+          burst.positions[i * 3 + 1] = burst.origin.y + burst.dirs[i * 3 + 1] * radius - burst.age * burst.age * 3.5;
+          burst.positions[i * 3 + 2] = burst.origin.z + burst.dirs[i * 3 + 2] * radius;
+        }
+        burst.posAttr.needsUpdate = true;
+        burst.mat.opacity = Math.sin(Math.min(1, p01) * Math.PI) * 0.92;
+      }
+      // 爆竹：从树下方两侧升起短促的金红色火花喷泉。
+      for (const cracker of newYearCrackers) {
+        cracker.age += dt;
+        if (cracker.age < 0) {
+          cracker.mat.opacity = 0;
+          continue;
+        }
+        if (cracker.age >= cracker.duration) {
+          cracker.age = -0.8 - Math.random() * 3.2;
+          cracker.mat.opacity = 0;
+          cracker.started = false;
+          continue;
+        }
+        if (!cracker.started) {
+          cracker.started = true;
+          cracker.origin.set(
+            cracker.side * nyCrownR * (1.02 + Math.random() * 0.32),
+            nyGroundY + nyCrownR * (0.3 + Math.random() * 0.24),
+            (Math.random() - 0.5) * nyCrownR * 0.9
+          );
+        }
+        const cp = cracker.age / cracker.duration;
+        const cr = cracker.radius * (1 - Math.pow(1 - cp, 2));
+        for (let i = 0; i < cracker.dirs.length / 3; i++) {
+          cracker.positions[i * 3] = cracker.origin.x + cracker.dirs[i * 3] * cr;
+          cracker.positions[i * 3 + 1] =
+            cracker.origin.y + cracker.dirs[i * 3 + 1] * cr - cracker.age * cracker.age * 9;
+          cracker.positions[i * 3 + 2] = cracker.origin.z + cracker.dirs[i * 3 + 2] * cr;
+        }
+        cracker.posAttr.needsUpdate = true;
+        cracker.mat.opacity = Math.sin(Math.min(1, cp) * Math.PI) * 0.9;
+      }      if (newYearPlumMat) newYearPlumMat.opacity = 0.74 + 0.16 * Math.sin(t * 0.9);
+    }
     if (leafMat) leafMat.uniforms.uTime.value = t;
     if (wormMat) wormMat.uniforms.uTime.value = t;
     if (starfieldMat) starfieldMat.uniforms.uTime.value = t;
@@ -4717,17 +5245,10 @@ export function mountTreeScene(rootEl) {
     if (!introPaused) tickIntro(now);
     updateEvents(dt);
 
-    // 闲置 12 秒进入钟表；AI 对话打开或刚有 AI 交互时不打断
+    // 闲置 12 秒进入钟表
     const introUI = document.body.classList.contains("ui-intro");
     const nowMs = performance.now();
-    const aiOpen = document.body.classList.contains("ai-dock-open");
-    const aiRecent = nowMs - (window.__aiLastActive || 0) < 12000;
-    // 小助手正在导览时不能进待机，否则它会指着已经隐去的界面讲话；
-    // 导览刚结束时也重新计时，让用户看清它飞回家。
-    const guiding = companion.isGuiding();
-    if (wasGuiding && !guiding) lastInteraction = nowMs;
-    wasGuiding = guiding;
-    if (introUI || aiOpen || aiRecent || guiding) {
+    if (introUI) {
       document.body.classList.remove("idle");
     } else if (nowMs - lastInteraction > 12000) {
       document.body.classList.add("idle");
@@ -4911,11 +5432,6 @@ export function mountTreeScene(rootEl) {
       // 钟表/待机简介中点击只用于退出，不按键位拾取星点；
       // 退出后由待机逻辑自动选回原来的分子。
       if (clockAmount > 0.05 || pendingReselectId) return;
-      // 点到小助手本体：优先于星点拾取（它在最上层）
-      if (companion.hitTest(e.clientX, e.clientY)) {
-        toggleCompanionMenu();
-        return;
-      }
       const rect = canvas.getBoundingClientRect();
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
@@ -5027,12 +5543,9 @@ export function mountTreeScene(rootEl) {
   subscribe(() => {
     const { selectedId } = getState();
     if (selectedId !== lastSel) {
-      // 选中对象变了，正在讲的字幕/指向就失效了
-      if (companion.isGuiding()) companion.stopGuide();
       if (!selectedId) {
         clearTimeout(linkBuildTimer);
         disposeLinkLines();
-        companion.onSelect(null);
         focusStarPos = null;
         if (!autoDeselectForZoom) zoomRestoreId = null;
         // 手动取消选中：视角中心平滑回到树心（缩放距离保持不变）。
@@ -5045,27 +5558,22 @@ export function mountTreeScene(rootEl) {
         if (selAura) selAura.visible = false;
         if (selRipple) selRipple.visible = false;
         selRippleStart = null;
-        clearTimeout(autoNarrateTimer);
-        autoNarrateTimer = 0;
       } else {
         const a = productStars.find((x) => x.id === selectedId);
         if (a) {
           focusStarPos = new THREE.Vector3(a.pos.x, a.pos.y, a.pos.z);
           if (!restoringFromZoom) zoomRestoreId = null;
-          companion.onSelect(a.pos, {
-            distance: camera.position.distanceTo(a.pos),
-          });
           if (restoringFromZoom) {
             // 从远景观恢复：不启镜头飞行，交给每帧中心阻尼平滑移到分子，
             // 避免和用户正在进行的缩放互相打断。
           } else {
             flyTo(a.pos);
           }
-          // 先让小助手完成穿越（1.8s），落地后再让同源连线浮现
+          // 同源连线稍后浮现
           clearTimeout(linkBuildTimer);
           linkBuildTimer = setTimeout(() => {
             if (getState().selectedId === a.id) buildSourceLinks(a);
-          }, 2100);
+          }, 300);
           if (selAura) {
             selAura.visible = true;
             selAura.position.copy(a.pos);
@@ -5078,21 +5586,6 @@ export function mountTreeScene(rootEl) {
             selRipple.position.copy(a.pos);
           }
           selRippleStart = null;
-
-          // 首次体验：等它飞到星星旁后，自动滑到右栏讲解一次
-          if (!autoNarrateSeen && introDone && !restoringFromZoom) {
-            clearTimeout(autoNarrateTimer);
-            const firstId = selectedId;
-            autoNarrateTimer = setTimeout(() => {
-              autoNarrateTimer = 0;
-              if (getState().selectedId !== firstId) return;
-              autoNarrateSeen = true;
-              try {
-                localStorage.setItem("eco-companion-auto-v1", "1");
-              } catch (_) {}
-              startCompanionNarration();
-            }, 2600);
-          }
         }
       }
       if (!suppressIdleReset) markInteraction();
@@ -5110,6 +5603,14 @@ export function mountTreeScene(rootEl) {
   const setPanel = rootEl.querySelector("#ecoSetPanel");
   setBtn.addEventListener("click", () => {
     setPanel.hidden = !setPanel.hidden;
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (setPanel.hidden) return;
+    if (setPanel.contains(event.target) || setBtn.contains(event.target)) return;
+    setPanel.hidden = true;
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !setPanel.hidden) setPanel.hidden = true;
   });
   rootEl.querySelector("#ssClose").addEventListener("click", () => {
     setPanel.hidden = true;
@@ -5402,11 +5903,7 @@ export function mountTreeScene(rootEl) {
     if (!searchHits.length) {
       const safe = escapeHtml(raw);
       searchList.innerHTML = `
-        <div class="eco-search-hint">本地 LOTUS 没有找到「${safe}」</div>
-        <button type="button" class="eco-search-item eco-search-net" data-q="${safe}">
-          <span class="s-name">让 AI 联网查一下「${safe}」</span>
-          <span class="s-sub">调用网络搜索，并给出可点击的来源</span>
-        </button>`;
+        <div class="eco-search-hint">本地 LOTUS 没有找到「${safe}」</div>`;
       searchList.hidden = false;
       return;
     }
@@ -5489,19 +5986,6 @@ export function mountTreeScene(rootEl) {
     });
   });
   searchList.addEventListener("click", (e) => {
-    const net = e.target.closest(".eco-search-net");
-    if (net) {
-      const q = net.dataset.q || "";
-      hideSearchList();
-      window.dispatchEvent(
-        new CustomEvent("eco:ai-ask", {
-          detail: {
-            text: `请联网查一下「${q}」：它是什么、来自哪里、有什么已知研究？请调用 web_search 搜索公开网页，并给出可靠来源链接。`,
-          },
-        })
-      );
-      return;
-    }
     const btn = e.target.closest(".eco-search-item");
     if (!btn || btn.dataset.i == null) return;
     pickSearchHit(Number(btn.dataset.i));
@@ -5509,54 +5993,13 @@ export function mountTreeScene(rootEl) {
   searchInput.addEventListener("pointerdown", (e) => e.stopPropagation());
   searchList.addEventListener("pointerdown", (e) => e.stopPropagation());
   document.addEventListener("pointerdown", (e) => {
-    if (!rootEl.querySelector(".eco-search")?.contains(e.target)) {
+    if (!searchInput.contains(e.target) && !searchList.contains(e.target)) {
       hideSearchList();
     }
   });
 
-  // AI 工具调用：基础场景动作（总览/层位/选中分子）
-  window.addEventListener("eco:ai-action", (e) => {
-    const { action, target } = e.detail || {};
-    const t = String(target || "").trim();
-    const tl = t.toLowerCase();
-    const clickView = (v) =>
-      document.querySelector(`.dock-view[data-view="${v}"]`)?.click();
-    const clickLayer = (l) =>
-      document.querySelector(`.dock-layer[data-layer="${l}"]`)?.click();
-    if (action === "reset" || /总览|overview/.test(tl)) {
-      clickView("overview");
-      return;
-    }
-    if (/根际|根系|rhizosphere|root/.test(tl)) {
-      clickLayer("rhizosphere");
-      clickView("roots");
-      return;
-    }
-    if (/冠层|树冠|canopy|crown/.test(tl)) {
-      clickLayer("canopy");
-      clickView("crown");
-      return;
-    }
-    if (/树干|trunk/.test(tl)) {
-      clickLayer("trunk");
-      return;
-    }
-    if (/土壤|soil/.test(tl)) {
-      clickLayer("soil");
-      return;
-    }
-    if (/天空|sky/.test(tl)) {
-      clickLayer("sky");
-      return;
-    }
-    if (!t) return;
-    const star = productStars.find(
-      (s) => s.inchikey === t || s.id === t || s.nameZh === t
-    );
-    if (star) setSelected(star.id);
-  });
-
-  window.addEventListener("resize", resize);
+  // 同时覆盖窗口尺寸变化、浏览器缩放与跨屏拖动（DPR 变化）
+  const stopDisplayWatch = watchDisplay(resize);
   resize();
   rebuild();
   buildAmbient();
@@ -5707,8 +6150,8 @@ export function mountTreeScene(rootEl) {
         target: viewOffsetTarget,
         side: sideOffset,
         idle: document.body.classList.contains("idle"),
-        rail: rail ? rail.getBoundingClientRect().width : 0,
-        detail: detail ? detail.getBoundingClientRect().width : 0,
+        rail: rail ? rail.offsetWidth : 0,
+        detail: detail ? detail.offsetWidth : 0,
       };
     },
     get effects() {
@@ -5783,85 +6226,7 @@ export function mountTreeScene(rootEl) {
     },
   };
 
-  /** 苯环小助手自己的界面导览：滑动、字幕、指向、拖动世界树 */
-  function startCompanionTour() {
-    const rail = document.querySelector(".explore-rail");
-    const detail = document.querySelector(".detail");
-    const railRect = rail ? rail.getBoundingClientRect() : null;
-    const detailRect = detail ? detail.getBoundingClientRect() : null;
-    const left = railRect && railRect.width ? railRect.right : 0;
-    const right =
-      detailRect && detailRect.width ? detailRect.left : W;
-    const mid = (left + right) / 2;
-    const H0 = H;
-    setSelected(null);
-    companion.stopGuide();
-    guideDrag = null;
-    guideScroll = null;
-    // 导览期间保持界面可见
-    document.body.classList.remove("idle");
-    lastInteraction = performance.now();
-    companion.startGuide(
-      [
-        {
-          px: Math.max(left + 130, W * 0.2),
-          py: H0 * 0.62,
-          duration: 3.2,
-          gesture: "wave",
-          expression: "happy",
-          text: "你好，我是苯环小助手。先带你认识一下界面。",
-        },
-        {
-          px: Math.max(left + 90, W * 0.15),
-          py: H0 * 0.4,
-          duration: 4,
-          gesture: "point",
-          expression: "curious",
-          text: "左边是探索栏：类群、层位、化学分类和来源科都在这里筛选。",
-        },
-        {
-          px: Math.min(right - 110, W * 0.8),
-          py: H0 * 0.38,
-          duration: 4,
-          gesture: "point",
-          expression: "curious",
-          text: "点一颗星，右边会展开它的结构式、性质和来源。",
-        },
-        {
-          px: mid,
-          py: H0 * 0.7,
-          duration: 4,
-          gesture: "point",
-          expression: "happy",
-          text: "底部是 AI 分析坞，可以查数据、画图、找相似分子。",
-        },
-        {
-          px: W * 0.5,
-          py: H0 * 0.52,
-          duration: 2.6,
-          gesture: "pull",
-          expression: "excited",
-          drag: true,
-          text: "看好了，我拉动世界树给你看。",
-        },
-        {
-          px: Math.max(left + 150, W * 0.2),
-          py: H0 * 0.78,
-          duration: 3,
-          gesture: "wave",
-          expression: "happy",
-          text: "逛完啦，随时可以再叫我。",
-        },
-      ],
-      {
-        onStep: (i, step) => {
-          if (step.drag) startGuideDrag();
-        },
-      }
-    );
-  }
-
-  /** 当前选中的分子星点（供导览/AI 共用） */
+  /** 当前选中的分子星点 */
   function selectedPoint() {
     const { selectedId } = getState();
     if (!selectedId) return null;
@@ -5877,399 +6242,97 @@ export function mountTreeScene(rootEl) {
     };
   }
 
-  /** 带我逛逛：随机选一颗分子，等它飞过去后讲解右侧详情 */
-  function startRandomCompanionNarration() {
-    const p = randomPoint();
-    if (!p) {
-      startCompanionTour();
-      return;
-    }
-    const id = p.id;
-    // 这是用户主动触发的，标记首次体验已完成，避免重复自动讲解
-    autoNarrateSeen = true;
-    try {
-      localStorage.setItem("eco-companion-auto-v1", "1");
-    } catch (_) {}
-    clearTimeout(autoNarrateTimer);
-    autoNarrateTimer = 0;
-    clearTimeout(randomNarrateTimer);
-    randomNarrateTimer = setTimeout(() => {
-      randomNarrateTimer = 0;
-      if (getState().selectedId !== id) return;
-      startCompanionNarration();
-    }, 2200);
-  }
-
-  /** 快捷方式：把当前分子/视图交给 AI 坞做快速分析 */
-  function quickAnalyze() {
-    const sel = selectedPoint();
-    const text = sel
-      ? `快速分析当前选中的分子「${sel.nameZh}」：它是什么、来自哪里、有哪些结构特征，并找出相似分子。`
-      : "快速分析当前世界树视图：主要有哪些天然产物类群，各自有什么特征？";
-    window.dispatchEvent(new CustomEvent("eco:ai-ask", { detail: { text } }));
-  }
-
-  /**
-   * 选中分子后：小助手滑到右侧详情卡旁边，逐段讲解，
-   * 每到一段就“拖”着详情页滚到对应位置。内容来自当前分子的元数据。
-   */
-  async function startCompanionNarration() {
-    const sel = selectedPoint();
-    if (!sel) {
-      startCompanionTour();
-      return;
-    }
-    const selectedId = sel.id;
-    const meta = await getMoleculeMeta(sel.inchikey).catch(() => null);
-    if (getState().selectedId !== selectedId) return;
-
-    // 等详情卡把元数据渲染出来，再量各区块的位置
-    await new Promise((r) => setTimeout(r, 120));
-    const detail = document.querySelector(".detail");
-    if (!detail || getState().selectedId !== selectedId) return;
-
-    companion.stopGuide();
-    guideDrag = null;
-    guideScroll = null;
-    document.body.classList.remove("idle");
-    lastInteraction = performance.now();
-
-    const rect = detail.getBoundingClientRect();
-    const px = Math.max(72, rect.left - 106);
-    const yAt = (u) => rect.top + rect.height * u;
-    const ident = sectionByTitle(detail, /分子身份/);
-    const props = sectionByTitle(detail, /特性|来源与生态/);
-    const sources = sectionByTitle(detail, /数据来源/);
-    const maxScroll = Math.max(0, detail.scrollHeight - detail.clientHeight);
-    const to = (node, fallback) =>
-      node ? sectionScrollTop(detail, node) : maxScroll * fallback;
-
-    const ci = classInfoFor(meta);
-    const rawName = String(sel.nameZh || "").replace(/\s+/g, " ").trim();
-    const name =
-      rawName && rawName.length <= 20
-        ? rawName
-        : ci?.zh && ci.zh !== "天然产物"
-        ? ci.zh
-        : sel.organismZh || "这颗分子";
-    const layer = layerLabel(sel.layer) || sel.layer || "";
-    const org = sel.organismZh || "";
-    const head = `这是${name}${org ? `，来源是 ${org}` : ""}${
-      layer ? `，位于${layer}` : ""
-    }。`;
-    const idBits = [];
-    if (meta?.formula) idBits.push(`分子式 ${meta.formula}`);
-    if (ci?.zh && ci.zh !== "天然产物") idBits.push(`化学上属于${ci.zh}`);
-    if (meta?.rings != null) idBits.push(`含 ${meta.rings} 个环`);
-    const idText = idBits.length
-      ? `${idBits.join("，")}。`
-      : "右边能看到它的分子身份和分类。";
-
-    const pBits = [];
-    if (meta?.xlogp != null)
-      pBits.push(`XLogP ${Number(meta.xlogp).toFixed(1)}`);
-    if (meta?.tpsa != null) pBits.push(`TPSA ${Math.round(meta.tpsa)}`);
-    if (meta?.hbd != null) pBits.push(`氢键供体 ${meta.hbd}`);
-    if (meta?.hba != null) pBits.push(`氢键受体 ${meta.hba}`);
-    const propText = pBits.length
-      ? `它的分子性质：${pBits.join("，")}。`
-      : "继续往下是它的特性与用途。";
-
-    companion.startGuide(
-      [
-        {
-          px,
-          py: yAt(0.2),
-          duration: 3.2,
-          gesture: "wave",
-          expression: "happy",
-          scroll: 0,
-          text: head,
-        },
-        {
-          px,
-          py: yAt(0.38),
-          duration: 4,
-          gesture: "pull",
-          expression: "curious",
-          scroll: to(ident, 0.22),
-          text: idText,
-        },
-        {
-          px,
-          py: yAt(0.62),
-          duration: 3.8,
-          gesture: "point",
-          expression: "curious",
-          scroll: to(props, 0.58),
-          text: propText,
-        },
-        {
-          px,
-          py: yAt(0.8),
-          duration: 3,
-          gesture: "wave",
-          expression: "happy",
-          scroll: to(sources, 1),
-          text: "完整的数据和出处都在最下面，也可以收藏、分享或下载它。",
-        },
-      ],
-      {
-        place: "right",
-        onStep: (i, step) => guideScrollTo(step.scroll || 0, i ? 950 : 500),
-      }
-    );
-  }
-
-  /**
-   * 「新品介绍」式讲解：小助手跑到右侧详情卡边上，一边逐段解说，
-   * 一边主动去点开结构式、强调分类 / 性质 / 出处，界面跟着亮起来。
-   */
-  async function startCompanionReveal() {
-    const sel = selectedPoint();
-    if (!sel) {
-      startCompanionTour();
-      return;
-    }
-    const selectedId = sel.id;
-    autoNarrateSeen = true;
-    try {
-      localStorage.setItem("eco-companion-auto-v1", "1");
-    } catch (_) {}
-    clearTimeout(autoNarrateTimer);
-    autoNarrateTimer = 0;
-
-    const meta = await getMoleculeMeta(sel.inchikey).catch(() => null);
-    if (getState().selectedId !== selectedId) return;
-
-    // 等详情卡渲染出标题和区块（元数据是异步拉的）
-    let panel = null;
-    for (let i = 0; i < 26; i++) {
-      panel = document.querySelector(".detail");
-      if (panel?.querySelector(".mol-title")) break;
-      if (getState().selectedId !== selectedId) return;
-      await new Promise((r) => setTimeout(r, 60));
-    }
-    if (!panel || !panel.querySelector(".mol-title")) {
-      startCompanionNarration();
-      return;
-    }
-
-    companion.stopGuide();
-    guideDrag = null;
-    guideScroll = null;
-    document.body.classList.remove("idle");
-    lastInteraction = performance.now();
-
-    const panelRect = panel.getBoundingClientRect();
-    const px = Math.max(64, panelRect.left - 44);
-    const pyMin = panelRect.top + 70;
-    const pyMax = Math.max(
-      pyMin + 8,
-      panelRect.bottom - (H < 560 ? 120 : 230)
-    );
-    const clampPy = (y) => Math.max(pyMin, Math.min(pyMax, y));
-    const anchorTo = (getEl) => () => {
-      const el = getEl();
-      const r = el?.isConnected ? el.getBoundingClientRect() : null;
-      if (!r) return { px, py: clampPy(panelRect.top + panelRect.height * 0.4) };
-      return { px, py: clampPy(r.top + Math.min(58, r.height * 0.5)) };
-    };
-    const section = (re) => sectionByTitle(panel, re);
-    const scrollTopFor = (node, fallback) => {
-      if (node) return sectionScrollTop(panel, node) - 8;
-      return Math.max(0, panel.scrollHeight - panel.clientHeight) * fallback;
-    };
-
-    const titleEl = panel.querySelector(".mol-title");
-    const structSec = section(/结构式/);
-    const structSummary = panel.querySelector("#smilesDetails summary");
-    const structSlot = panel.querySelector("#structureSlot");
-    const classSec = section(/化学分类/);
-    const classPath = panel.querySelector(".class-path");
-    const usageSec = section(/特性与用途/);
-    const featureLi = panel.querySelector(".usage-section .feature-list li");
-    const sourceSec = section(/来源与生态/);
-    const famRow = sourceSec
-      ? Array.from(sourceSec.querySelectorAll(".meta-row")).find((r) =>
-          /所属科/.test(r.textContent || "")
-        ) || sourceSec.querySelector(".meta-row")
-      : null;
-    const dataSec = section(/数据来源/);
-    const dataLink = dataSec?.querySelector("a") || dataSec?.querySelector("p");
-    const relatedSec = section(/继续探索/);
-
-    const rawName = String(sel.nameZh || "").replace(/\s+/g, " ").trim();
-    const layer = layerLabel(sel.layer) || sel.layer || "";
-    // 字幕里不截断来源物种：名字再长也完整念出来
-    const org = String(sel.organismZh || "").replace(/\s+/g, " ").trim();
-    const ci = classInfoFor(meta);
-    // 很多分子的 nameZh 是很长的 IUPAC 名，字幕里用中文类别名代替
-    const name =
-      rawName && rawName.length <= 20
-        ? rawName
-        : ci?.zh && ci.zh !== "天然产物"
-        ? ci.zh
-        : org || "这颗分子";
-    const np = meta?.npclass?.length
-      ? meta.npclass.slice(-2).join(" › ")
-      : ci?.zh || "";
-    const fam = meta?.family || "";
-    const famZh = familyInfoFor(fam)?.zh || fam;
-    const doi = meta?.doi || "";
-
-    const pBits = [];
-    if (meta?.xlogp != null) pBits.push(`XLogP ${Number(meta.xlogp).toFixed(1)}`);
-    if (meta?.tpsa != null) pBits.push(`TPSA ${Math.round(meta.tpsa)}`);
-    if (meta?.hbd != null && meta?.hba != null)
-      pBits.push(`氢键供体/受体 ${meta.hbd}/${meta.hba}`);
-    if (meta?.rings != null) pBits.push(`${meta.rings} 个环`);
-
-    let structOpen = !!structSummary?.closest("details")?.open;
-    const openStructure = () => {
-      const d = structSummary?.closest("details");
-      if (!d) return false;
-      companionTapFx(structSummary);
-      if (!d.open) {
-        d.open = true;
-        structOpen = true;
-      }
-      return true;
-    };
-
-    const tapActions = [
-      () => companionTapFx(titleEl),
-      () => {
-        if (!openStructure()) companionTapFx(structSec);
-      },
-      null,
-      () => companionTapFx(classPath || classSec),
-      () => companionTapFx(famRow || sourceSec),
-      () => companionTapFx(featureLi || usageSec),
-      () => companionTapFx(dataLink || dataSec),
-      () => companionTapFx(relatedSec || dataSec),
-    ];
-
-    companion.startGuide(
-      [
-        {
-          anchor: anchorTo(() => panel.querySelector(".mol-title")),
-          scale: 0.62,
-          duration: 3.8,
-          gesture: "wave",
-          expression: "happy",
-          tapAfter: 1.1,
-          text: `来认识一下${name}。${
-            org ? `它来自 ${org}` : "来源物种还在整理"
-          }${layer ? `，位于${layer}` : ""}。`,
-        },
-        {
-          anchor: anchorTo(() => structSummary || structSec),
-          scale: 0.62,
-          duration: 6.4,
-          gesture: "point",
-          expression: "curious",
-          tapAfter: 1.1,
-          text: structSummary
-            ? structOpen
-              ? "结构式已经展开了，看右边的骨架：每个环、每个取代基都在这里。"
-              : "先看骨架——我帮你把结构式展开，稍等一下下。"
-            : "这份 LOTUS 快照里没有 SMILES，结构式暂时画不出来，只能先看身份和来源。",
-        },
-        {
-          anchor: anchorTo(() => structSlot || structSummary || structSec),
-          scale: 0.62,
-          duration: 2.8,
-          gesture: "point",
-          expression: "happy",
-          text: structSummary
-            ? `看，骨架出来了${meta?.formula ? `：${meta.formula}` : ""}${
-                meta?.rings != null ? `，一共 ${meta.rings} 个环` : ""
-              }。碳链和环系一眼就能看出它的亲缘。`
-            : "先记住它的名字和来源，结构数据补上后再回来看。",
-        },
-        {
-          anchor: anchorTo(() => classPath || classSec),
-          scale: 0.62,
-          duration: 4.2,
-          gesture: "point",
-          expression: "curious",
-          tapAfter: 1.2,
-          text: np
-            ? `再看分类：它属于 ${np}${ci?.zh && ci.zh !== "天然产物" ? `（${ci.zh}）` : ""}。`
-            : "LOTUS 没给它更细的化学分类，先从来源和层位理解它。",
-        },
-        {
-          anchor: anchorTo(() => famRow || sourceSec),
-          scale: 0.62,
-          duration: 4.2,
-          gesture: "point",
-          expression: "curious",
-          tapAfter: 1.1,
-          text: `来源与生态：${org ? `${org}` : "来源物种"}${
-            famZh ? ` 属于 ${famZh}` : ""
-          }。${ecologyText(sel.kingdom, sel.layer)}`,
-        },
-        {
-          anchor: anchorTo(() => featureLi || usageSec),
-          scale: 0.62,
-          duration: 4.8,
-          gesture: "point",
-          expression: "curious",
-          tapAfter: 1.2,
-          text: pBits.length
-            ? `性质上：${pBits.join("，")}。这些数字决定它更亲水还是更容易穿过膜。`
-            : "下面是这一类结构常被关注的方向；具体活性还得看实验和文献。",
-        },
-        {
-          anchor: anchorTo(() => dataLink || dataSec),
-          scale: 0.62,
-          duration: 4.2,
-          gesture: "point",
-          expression: "curious",
-          tapAfter: 1.1,
-          text: `出处都在这儿：LOTUS 快照${doi ? `，文献 DOI ${doi}` : ""}${
-            meta?.cid != null ? `，PubChem CID ${meta.cid}` : ""
-          }。每个数字都能追溯回去。`,
-        },
-        {
-          anchor: anchorTo(() => relatedSec || dataSec),
-          scale: 0.62,
-          duration: 3.2,
-          gesture: "wave",
-          expression: "happy",
-          text: "介绍完啦。想继续的话，可以让我快速分析，或者看看它的同类分子。",
-        },
-      ],
-      {
-        place: "right",
-        onStep: (i, step) => {
-          if (i === 0) guideScrollTo(0, 520);
-          else if (i <= 2) guideScrollTo(scrollTopFor(structSec, 0), 780);
-          else if (i === 3) guideScrollTo(scrollTopFor(classSec, 0.3), 780);
-          else if (i === 4) guideScrollTo(scrollTopFor(sourceSec, 0.6), 780);
-          else if (i === 5) guideScrollTo(scrollTopFor(usageSec, 0.75), 780);
-          else if (i === 6) guideScrollTo(scrollTopFor(dataSec, 1), 780);
-          else if (i === 7)
-            guideScrollTo(scrollTopFor(relatedSec || dataSec, 1), 700);
-        },
-        onTap: (i) => tapActions[i]?.(),
-      }
-    );
-  }
-
   return {
     /** 加载页完全退场后再启动「泥土→根→干→冠」的生长入场 */
+    /** 岁序春灯：朱金树色、灯笼、梅花、星火与春日指针。 */
+    setNewYear(on) {
+      newYearMode = !!on;
+      if (newYearMode) winterMode = false;
+      scene.background = newYearMode ? backgroundNewYear : backgroundNormal;
+      renderer.setClearColor(newYearMode ? 0x03070a : 0x03040a, 1);
+      scene.fog.color.setHex(newYearMode ? 0x081113 : 0x03040a);
+      scene.fog.density = newYearMode ? 0.0038 : 0.004;
+      if (canopyHalo) {
+        canopyHalo.material.color.setHex(newYearMode ? 0xffbd75 : 0xa9e8b8);
+        canopyHalo.material.opacity = (newYearMode ? 0.22 : 0.14) * AMBIENT_HAZE;
+      }
+      if (beamSprite) beamSprite.material.color.setHex(newYearMode ? 0xffca86 : 0xcfe9d0);
+      if (beamSource) beamSource.material.color.setHex(newYearMode ? 0xffe6b0 : 0xdff5e2);
+      buildNewYearLayers();
+      if (newYearGroup) newYearGroup.visible = newYearMode && (introDone || introReveal > 0.68);
+      if (snowCapObj) snowCapObj.visible = false;
+      if (snowfallObj) snowfallObj.visible = false;
+      const handTex = newYearMode ? clockNewYearTex : clockLeafTex;
+      clockLeafMats.forEach((mat, i) => {
+        if (handTex) mat.map = handTex;
+        mat.color.setHex(newYearMode ? (i % 2 ? 0xff9a8c : 0xffe0a1) : (i % 2 ? 0xffe8b0 : 0xd8ffe4));
+        mat.needsUpdate = true;
+      });
+      clockLeafMeshes.forEach((leaf) => {
+        const w = leaf.userData.clockLeafW || leaf.scale.x;
+        const h = leaf.userData.clockLeafH || leaf.scale.z;
+        const bloomSize = w * 4.8;
+        leaf.scale.set(newYearMode ? bloomSize : w, 1, newYearMode ? bloomSize : h);
+      });
+      if (clockVineMat) clockVineMat.color.setHex(newYearMode ? 0xffc66c : 0xffd27a);
+      if (clockBudMat) clockBudMat.color.setHex(newYearMode ? 0xffd27f : 0xffe0a0);
+      clockHandCoreMats.forEach(({ mat, base }, i) => {
+        mat.color.setHex(newYearMode ? (i === 1 ? 0xff9a72 : 0xffe0a0) : base);
+      });
+      refreshWinterColors();
+      setKingdomGlow();
+      return { newYear: newYearMode };
+    },
+
+    /** 冬日圣诞：切换雪景底色、霜白树冠、雪冠与飘雪。 */
+    setWinter(on) {
+      winterMode = !!on;
+      if (winterMode) newYearMode = false;
+      if (newYearGroup) newYearGroup.visible = false;
+      scene.background = winterMode ? backgroundWinter : backgroundNormal;
+      renderer.setClearColor(winterMode ? 0x071421 : 0x03040a, 1);
+      scene.fog.color.setHex(winterMode ? 0x0b1724 : 0x03040a);
+      scene.fog.density = winterMode ? 0.005 : 0.004;
+      if (canopyHalo) {
+        canopyHalo.material.color.setHex(winterMode ? 0xd8efff : 0xa9e8b8);
+        canopyHalo.material.opacity = (winterMode ? 0.24 : 0.14) * AMBIENT_HAZE;
+      }
+      if (beamSprite) beamSprite.material.color.setHex(winterMode ? 0xdcefff : 0xcfe9d0);
+      if (beamSource) beamSource.material.color.setHex(winterMode ? 0xf4fbff : 0xdff5e2);
+      const handTex = winterMode ? clockSnowTex : clockLeafTex;
+      clockLeafMats.forEach((mat, i) => {
+        if (handTex) mat.map = handTex;
+        mat.color.setHex(winterMode ? (i % 2 ? 0xd6f1ff : 0xf4fdff) : (i % 2 ? 0xffe8b0 : 0xd8ffe4));
+        mat.needsUpdate = true;
+      });
+      clockLeafMeshes.forEach((leaf) => {
+        const w = leaf.userData.clockLeafW || leaf.scale.x;
+        const h = leaf.userData.clockLeafH || leaf.scale.z;
+        const snowSize = w * 6.2;
+        leaf.scale.set(winterMode ? snowSize : w, 1, winterMode ? snowSize : h);
+      });
+      if (clockVineMat) clockVineMat.color.setHex(winterMode ? 0xdff7ff : 0xffd27a);
+      if (clockBudMat) clockBudMat.color.setHex(winterMode ? 0xf2feff : 0xffe0a0);
+      clockHandCoreMats.forEach(({ mat, base }, i) => {
+        mat.color.setHex(winterMode ? (i === 1 ? 0xd8efff : 0xf6fdff) : base);
+      });
+      buildWinterLayers();
+      if (snowCapObj) snowCapObj.visible = winterMode;
+      if (snowfallObj) snowfallObj.visible = winterMode;
+      refreshWinterColors();
+      setKingdomGlow();
+      return { winter: winterMode };
+    },
     startIntro() {
       if (introDone) return;
       introPaused = false;
       introT0 = -1;
       leafNext = 5.5;
     },
-    startCompanionTour,
-    startCompanionNarration,
-    startCompanionReveal,
-    startRandomCompanionNarration,
+    /** 智能体模式下暂停场景渲染（外部切换视图时调用） */
+    setSuspended(v) {
+      suspended = !!v;
+    },
     /** 隔空手势用：屏幕坐标拾取星点/连线，复用鼠标拾取规则 */
     pickAt(mx, my) {
       return pickForPointer(mx, my, true);
@@ -6360,7 +6423,7 @@ export function mountTreeScene(rootEl) {
     },
     destroy() {
       cancelAnimationFrame(raf);
-      window.removeEventListener("resize", resize);
+      stopDisplayWatch();
       railObserver?.disconnect();
       railObserver = null;
       renderer.dispose();

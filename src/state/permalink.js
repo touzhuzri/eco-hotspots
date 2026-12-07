@@ -34,6 +34,9 @@ export function syncHash() {
   const params = new URLSearchParams();
   if (kingdom && kingdom !== "全部") params.set("k", kingdom);
   if (selectedId) params.set("n", selectedId);
+  // 保留模式参数，避免状态同步把 #mode=agent 冲掉
+  const cur = new URLSearchParams(location.hash.replace(/^#/, ""));
+  if (cur.get("mode") === "agent") params.set("mode", "agent");
   const s = params.toString();
   const next = s ? `#${s}` : location.pathname + location.search;
   if (location.hash !== (s ? `#${s}` : "")) {

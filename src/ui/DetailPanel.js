@@ -24,6 +24,12 @@ import {
   ecologyText,
 } from "../data/taxonomyInfo.js";
 import { renderSmilesToSvg } from "./smilesRender.js";
+import {
+  fetchSimilarByInchiKey,
+  filterBySimilarity,
+  formatSimilarity,
+  resolveSimilarPoint,
+} from "./similarMolecules.js";
 
 /** HTTP 页面不是 secure context 时，navigator.clipboard 可能不可用或拒绝写入 */
 async function copyText(text) {
@@ -230,7 +236,6 @@ function headerHtml(p, metaData) {
   const layer = layerLabel(p.layer) || p.layer || "—";
   return `
     <button type="button" class="back-btn" id="backBtn">← 返回说明</button>
-    <button type="button" class="mol-narrate" data-companion-reveal title="让小助手飞到右边，逐个点开结构式、分类和出处">✦ 让小助手介绍</button>
     <span class="kicker">${esc(layer)} · ${esc(p.kingdom || "—")} · ${esc(
     kindLabel(p.kind)
   )}</span>
@@ -508,6 +513,17 @@ function relatedSection(p, metaData) {
   </section>`;
 }
 
+function similarSectionHtml(p) {
+  if (!p.inchikey) return "";
+  return `
+    <section class="mol-section similar-section">
+      <h3>结构相似分子</h3>
+      <div id="similarSlot" data-inchikey="${esc(p.inchikey)}">
+        <p class="muted similar-status" role="status">正在检索 LOTUS 全库相似分子…</p>
+      </div>
+    </section>`;
+}
+
 function molCardHtml(p, metaData, status) {
   return `
     <div class="detail-card mol-v2">
@@ -522,6 +538,7 @@ function molCardHtml(p, metaData, status) {
       ${structureSection(p, metaData)}
       ${identitySection(p, metaData)}
       ${classificationSection(metaData)}
+      ${similarSectionHtml(p)}
       ${sourceSection(p, metaData)}
       ${usageSection(p, metaData)}
       ${relatedSection(p, metaData)}
@@ -591,17 +608,6 @@ function nodeCardHtml(node) {
 
 export function mountDetailPanel(el) {
   let renderToken = 0;
-
-  // 详情卡里的「让小助手介绍」由 TreeScene 接管
-  el.addEventListener("click", (e) => {
-    if (e.target.closest("[data-companion-reveal]")) {
-      window.dispatchEvent(new CustomEvent("eco:companion-reveal"));
-      return;
-    }
-    if (e.target.closest("[data-companion-narrate]")) {
-      window.dispatchEvent(new CustomEvent("eco:companion-narrate"));
-    }
-  });
 
   function bindBack() {
     el.querySelector("#backBtn")?.addEventListener("click", () =>
@@ -775,6 +781,129 @@ export function mountDetailPanel(el) {
     });
   }
 
+  // 结构相似分子：进卡自动检索（结果按 InChIKey 缓存本页），点条目即在世界树里选中该分子
+  const similarCache = new Map();
+  function bindSimilar(p) {
+    const slot = el.querySelector("#similarSlot");
+    if (!slot || !p.inchikey) return;
+    const key = String(p.inchikey).trim().toUpperCase();
+    const stale = () => !slot.isConnected || getState().selectedId !== p.id;
+    let threshold = 0;
+
+    function paintResults(results) {
+      const filtered = filterBySimilarity(results, threshold);
+      const points = listMoleculePoints();
+      const options = [
+        [0, "全部 >0"],
+        [0.5, "≥50%"],
+        [0.7, "≥70%"],
+        [0.9, "≥90%"],
+      ]
+        .map(
+          ([v, label]) =>
+            `<option value="${v}"${Number(threshold) === v ? " selected" : ""}>${label}</option>`
+        )
+        .join("");
+      const head = `<div class="similar-controls">
+        <label>最低相似度 <select id="similarThreshold">${options}</select></label>
+        <span class="similar-count">${filtered.length} 条</span>
+      </div>`;
+      if (!filtered.length) {
+        slot.innerHTML =
+          head +
+          (results.length
+            ? `<p class="muted similar-status">没有达到该阈值的相似分子，调低阈值试试。</p>`
+            : `<p class="muted similar-status">未找到相似分子。</p>`);
+      } else {
+        const rows = filtered
+          .map((r) => {
+            const target = resolveSimilarPoint(r.inchikey, points);
+            const pct = Math.round(
+              Math.max(0, Math.min(1, Number(r.similarity) || 0)) * 100
+            );
+            const sub =
+              [
+                r.formula,
+                (r.classes || []).join(" / "),
+                r.family,
+              ]
+                .filter(Boolean)
+                .join(" · ") || "—";
+            return `<button type="button" class="similar-item" data-similar-target="${
+              target ? esc(target.id) : ""
+            }"${target ? "" : ' disabled title="不在当前世界树结构云中"'}>
+              <span class="similar-structure" data-similar-smiles="${esc(r.smiles || "")}"></span>
+              <span class="similar-item-main"><span class="similar-name">${esc(
+                shortName(r.name || r.inchikey || "未命名", 28)
+              )}</span><em>${esc(shortName(sub, 42))}</em></span>
+              <span class="similar-item-side"><span class="similar-badge">${formatSimilarity(
+                r.similarity
+              )}</span><span class="similar-bar"><i style="width:${pct}%"></i></span></span>
+            </button>`;
+          })
+          .join("");
+        slot.innerHTML =
+          head +
+          `<div class="similar-list">${rows}</div>` +
+          `<p class="muted similar-note">Morgan + Tanimoto · LOTUS 全库（已排除自身）· 点击在世界树中定位</p>`;
+      }
+      slot
+        .querySelector("#similarThreshold")
+        ?.addEventListener("change", (ev) => {
+          threshold = Number(ev.target.value) || 0;
+          paintResults(results);
+        });
+      slot.querySelectorAll("[data-similar-smiles]").forEach((host) => {
+        const smi = host.dataset.similarSmiles || "";
+        if (!smi) {
+          host.textContent = "无结构";
+          return;
+        }
+        host.textContent = "2D…";
+        renderSmilesToSvg(smi)
+          .then((svg) => {
+            if (!host.isConnected) return;
+            host.innerHTML = svg;
+            host.querySelector("svg")?.classList.add("similar-mini-svg");
+          })
+          .catch(() => {
+            if (host.isConnected) host.textContent = "无结构";
+          });
+      });
+      slot.querySelectorAll("[data-similar-target]").forEach((btn) => {
+        if (!btn.dataset.similarTarget) return;
+        btn.addEventListener("click", () =>
+          setSelected(btn.dataset.similarTarget)
+        );
+      });
+    }
+
+    async function load(force = false) {
+      const cached = force ? null : similarCache.get(key);
+      if (cached) {
+        paintResults(cached);
+        return;
+      }
+      slot.innerHTML = `<p class="muted similar-status" role="status">正在检索 LOTUS 全库相似分子…</p>`;
+      try {
+        const data = await fetchSimilarByInchiKey(key, { limit: 20 });
+        const results = Array.isArray(data?.results) ? data.results : [];
+        similarCache.set(key, results);
+        if (stale()) return;
+        paintResults(results);
+      } catch (err) {
+        if (stale()) return;
+        slot.innerHTML = `<p class="similar-error" role="alert">相似检索暂不可用：${esc(
+          err?.message || err
+        )}</p><button type="button" class="mini-btn" id="similarRetry">重试</button>`;
+        slot
+          .querySelector("#similarRetry")
+          ?.addEventListener("click", () => load(true));
+      }
+    }
+    load();
+  }
+
   function bindStructure(metaData) {
     const details = el.querySelector("#smilesDetails");
     const slot = el.querySelector("#structureSlot");
@@ -862,6 +991,7 @@ export function mountDetailPanel(el) {
         bindBack();
         bindClaim(p);
         bindCardActions(p, metaData);
+        bindSimilar(p);
         if (metaData) bindStructure(metaData);
       });
       return;
@@ -885,6 +1015,7 @@ export function mountDetailPanel(el) {
             bindBack();
             bindClaim(p);
             bindCardActions(p, metaData);
+            bindSimilar(p);
             if (metaData) bindStructure(metaData);
           });
         }

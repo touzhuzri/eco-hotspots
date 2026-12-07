@@ -1,0 +1,133 @@
+/****************************************************************************
+ * Copyright 2021 EPAM Systems
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ ***************************************************************************/
+'use strict';
+
+Object.defineProperty(exports, '__esModule', { value: true });
+
+const OperationType = Object.freeze({
+  ATOM_ADD: 'Add atom',
+  ATOM_DELETE: 'Delete atom',
+  ATOM_ATTR: 'Set atom attribute',
+  ATOM_MOVE: 'Move atom',
+  CALC_IMPLICIT_H: 'Calculate implicit hydrogen',
+  BOND_ADD: 'Add bond',
+  BOND_DELETE: 'Delete bond',
+  BOND_ATTR: 'Set bond attribute',
+  BOND_MOVE: 'Move bond',
+  LOOP_MOVE: 'Move loop',
+  S_GROUP_ATTACHMENT_POINT_ADD: 'Add attachment point to s-group',
+  S_GROUP_ATTACHMENT_POINT_REMOVE: 'Remove attachment point from s-group',
+  S_GROUP_ATOM_ADD: 'Add atom to s-group',
+  S_GROUP_ATOM_REMOVE: 'Remove atom from s-group',
+  S_GROUP_ATTR: 'Set s-group attribute',
+  S_GROUP_CREATE: 'Create s-group',
+  S_GROUP_DELETE: 'Delete s-group',
+  S_GROUP_ADD_TO_HIERACHY: 'Add s-group to hierarchy',
+  S_GROUP_REMOVE_FROM_HIERACHY: 'Delete s-group from hierarchy',
+  R_GROUP_ATTR: 'Set r-group attribute',
+  R_GROUP_FRAGMENT: 'R-group fragment',
+  R_GROUP_ATTACHMENT_POINT_ADD: 'Add R-group attachment point',
+  R_GROUP_ATTACHMENT_POINT_REMOVE: 'Remove R-group attachment point',
+  UPDATE_IF_THEN: 'Update',
+  RESTORE_IF_THEN: 'Restore',
+  RXN_ARROW_ADD: 'Add rxn arrow',
+  RXN_ARROW_DELETE: 'Delete rxn arrow',
+  RXN_ARROW_MOVE: 'Move rxn arrow',
+  RXN_ARROW_ROTATE: 'Rotate rxn arrow',
+  RXN_ARROW_RESIZE: 'Resize rxn arrow',
+  RXN_PLUS_ADD: 'Add rxn plus',
+  RXN_PLUS_DELETE: 'Delete rxn plus',
+  RXN_PLUS_MOVE: 'Move rxn plus',
+  S_GROUP_DATA_MOVE: 'Move s-group data',
+  CANVAS_LOAD: 'Load canvas',
+  ALIGN_DESCRIPTORS: 'Align descriptors',
+  SIMPLE_OBJECT_ADD: 'Add simple object',
+  SIMPLE_OBJECT_DELETE: 'Delete simple object',
+  SIMPLE_OBJECT_MOVE: 'Move simple object',
+  SIMPLE_OBJECT_RESIZE: 'Resize simple object',
+  RESTORE_DESCRIPTORS_POSITION: 'Restore descriptors position',
+  FRAGMENT_ADD: 'Add fragment',
+  FRAGMENT_DELETE: 'Delete fragment',
+  FRAGMENT_SET_PROPERTIES: 'Set fragment properties',
+  FRAGMENT_STEREO_FLAG: 'Add fragment stereo flag',
+  FRAGMENT_ADD_STEREO_ATOM: 'Add stereo atom to fragment',
+  FRAGMENT_DELETE_STEREO_ATOM: 'Delete stereo atom from fragment',
+  ENHANCED_FLAG_MOVE: 'Move enhanced flag',
+  TEXT_CREATE: 'Add text',
+  TEXT_UPDATE: 'Edit text',
+  TEXT_DELETE: 'Delete text',
+  TEXT_MOVE: 'Move text',
+  ADD_HIGHLIGHT: 'Highlight',
+  UPDATE_HIGHLIGHT: 'Update highlight',
+  REMOVE_HIGHLIGHT: 'Remove highlight',
+  POLYMER_BOND_ADD: 'Add polymer bond',
+  POLYMER_BOND_DELETE: 'Remove polymer bond',
+  POLYMER_BOND_MOVE: 'Move polymer bond',
+  POLYMER_BOND_FINISH_CREATION: 'Finish polymer bond creation',
+  POLYMER_BOND_CANCEL_CREATION: 'Cancel polymer bond creation',
+  PEPTIDE_ADD: 'Add peptide',
+  PEPTIDE_REMOVE: 'Remove peptide',
+  PEPTIDE_MOVE: 'Move peptide',
+  PEPTIDE_HOVER: 'Hover peptide',
+  DRAWING_ENTITY_SELECT: 'Select drawing entity',
+  DRAWING_ENTITY_HOVER: 'Hover drawing entity',
+  SHOW_POLYMER_BOND_INFORMATION: 'Show polymer bond information',
+  IMAGE_UPSERT: 'Upsert image',
+  IMAGE_DELETE: 'Delete image',
+  IMAGE_MOVE: 'Move image',
+  IMAGE_RESIZE: 'Resize image',
+  MULTITAIL_ARROW_UPSERT: 'Upsert multitail arrow',
+  MULTITAIL_ARROW_DELETE: 'Delete multitail arrow',
+  MULTITAIL_ARROW_MOVE: 'Move multitail arrow',
+  MULTITAIL_ARROW_ADD_TAIL: 'Add multitail arrow tail',
+  MULTITAIL_ARROW_REMOVE_TAIL: 'Remove multitail arrow tail',
+  MULTITAIL_ARROW_RESIZE_HEAD_TAIL: 'Resize head tail',
+  MULTITAIL_ARROW_MOVE_HEAD_TAIL: 'Move head tail',
+  ROTATE_MONOMER: 'Rotate monomer',
+  FLIP_MONOMER: 'Flip monomer',
+  SHIFT_MONOMER: 'Shift monomer',
+  MONOMER_CREATION_ASSIGN_AA: 'Monomer creation :: Assign attachment atom',
+  MONOMER_CREATION_ASSIGN_LGA: 'Monomer creation :: Assign leaving atom',
+  MONOMER_CREATION_REASSIGN_AP: 'Monomer creation :: Reassign attachment point',
+  MONOMER_CREATION_REASSIGN_LGA: 'Monomer creation :: Reassign leaving group atom',
+  MONOMER_CREATION_REMOVE_AP: 'Monomer creation :: Remove attachment point',
+  MONOMER_CREATION_MARK_RNA_COMPONENT: 'Monomer creation :: Mark as RNA component'
+});
+exports.OperationPriority = void 0;
+(function (OperationPriority) {
+  OperationPriority[OperationPriority["ATOM_ATTR"] = 1] = "ATOM_ATTR";
+  OperationPriority[OperationPriority["BOND_ADD"] = 1] = "BOND_ADD";
+  OperationPriority[OperationPriority["R_GROUP_ATTACHMENT_POINT_REMOVE"] = 1] = "R_GROUP_ATTACHMENT_POINT_REMOVE";
+  OperationPriority[OperationPriority["ATOM_MOVE"] = 2] = "ATOM_MOVE";
+  OperationPriority[OperationPriority["BOND_ATTR"] = 2] = "BOND_ATTR";
+  OperationPriority[OperationPriority["BOND_MOVE"] = 2] = "BOND_MOVE";
+  OperationPriority[OperationPriority["BOND_DELETE"] = 3] = "BOND_DELETE";
+  OperationPriority[OperationPriority["S_GROUP_ATOM_ADD"] = 3] = "S_GROUP_ATOM_ADD";
+  OperationPriority[OperationPriority["S_GROUP_ATTACHMENT_POINT_ADD"] = 3] = "S_GROUP_ATTACHMENT_POINT_ADD";
+  OperationPriority[OperationPriority["R_GROUP_ATTACHMENT_POINT_ADD"] = 3] = "R_GROUP_ATTACHMENT_POINT_ADD";
+  OperationPriority[OperationPriority["S_GROUP_ATOM_REMOVE"] = 4] = "S_GROUP_ATOM_REMOVE";
+  OperationPriority[OperationPriority["S_GROUP_ATTR"] = 4] = "S_GROUP_ATTR";
+  OperationPriority[OperationPriority["ATOM_DELETE"] = 5] = "ATOM_DELETE";
+  OperationPriority[OperationPriority["FRAGMENT_STEREO_FLAG"] = 6] = "FRAGMENT_STEREO_FLAG";
+  OperationPriority[OperationPriority["CALC_IMPLICIT_H"] = 10] = "CALC_IMPLICIT_H";
+  OperationPriority[OperationPriority["FRAGMENT_DELETE_STEREO_ATOM"] = 90] = "FRAGMENT_DELETE_STEREO_ATOM";
+  OperationPriority[OperationPriority["S_GROUP_DELETE"] = 95] = "S_GROUP_DELETE";
+  OperationPriority[OperationPriority["S_GROUP_ADD_TO_HIERACHY"] = 100] = "S_GROUP_ADD_TO_HIERACHY";
+  OperationPriority[OperationPriority["FRAGMENT_ADD_STEREO_ATOM"] = 100] = "FRAGMENT_ADD_STEREO_ATOM";
+})(exports.OperationPriority || (exports.OperationPriority = {}));
+
+exports.OperationType = OperationType;
+//# sourceMappingURL=OperationType.js.map

@@ -1,0 +1,176 @@
+/****************************************************************************
+ * Copyright 2021 EPAM Systems
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ ***************************************************************************/
+'use strict';
+
+Object.defineProperty(exports, '__esModule', { value: true });
+
+var pile = require('./pile.js');
+var sgroup = require('./sgroup.js');
+require('../../utilities/runAsyncAction.js');
+var KetcherLogger = require('../../utilities/KetcherLogger.js');
+require('../../utilities/keynorm.js');
+require('react-device-detect');
+require('../../utilities/clipboardUtils.js');
+var assert = require('../../utilities/assert.js');
+
+class SGroupForest {
+  parent;
+  children;
+  atomSets;
+  constructor() {
+    this.parent = new Map();
+    this.children = new Map();
+    this.children.set(-1, []);
+    this.atomSets = new Map();
+  }
+  getSGroupsBFS() {
+    const order = [];
+    const queue = Array.from(this.children.get(-1));
+    while (queue.length > 0) {
+      const id = queue.shift();
+      if (typeof id !== 'number') {
+        break;
+      }
+      const children = this.children.get(id);
+      if (children === undefined) {
+        break;
+      }
+      children.forEach(id => {
+        queue.push(id);
+      });
+      order.push(id);
+    }
+    return order;
+  }
+  getAtomSetRelations(newId, atoms) {
+    const isStrictSuperset = new Map();
+    const isSubset = new Map();
+    this.atomSets.delete(newId);
+    this.atomSets.forEach((atomSet, id) => {
+      isSubset.set(id, atomSet.isSuperset(atoms));
+      isStrictSuperset.set(id, atoms.isSuperset(atomSet) && !atomSet.equals(atoms));
+    });
+    const parents = Array.from(this.atomSets.keys()).filter(sgid => {
+      if (isSubset.get(sgid) !== true) {
+        return false;
+      }
+      const childs = this.children.get(sgid);
+      return childs?.findIndex(childId => isSubset.get(childId) === true) === -1;
+    });
+    const children = Array.from(this.atomSets.keys()).filter(id => {
+      const parentId = this.parent.get(id);
+      if (parentId !== undefined && isStrictSuperset.get(parentId) === true) {
+        return false;
+      }
+      return isStrictSuperset.get(id) === true;
+    });
+    return {
+      children,
+      parent: parents.length === 0 ? -1 : parents[0]
+    };
+  }
+  getPathToRoot(sgid) {
+    const path = [];
+    let id = sgid;
+    while (id !== undefined && id >= 0) {
+      path.push(id);
+      id = this.parent.get(id);
+    }
+    return path;
+  }
+  insert({
+    id,
+    atoms
+  }, parent, children) {
+    assert.assert(!this.parent.has(id), 'sgid already present in the forest');
+    assert.assert(!this.children.has(id), 'sgid already present in the forest');
+    if (!parent || !children) {
+      const guess = this.getAtomSetRelations(id, new pile.Pile(atoms));
+      parent = guess.parent;
+      children = guess.children;
+    }
+    children.forEach(childId => {
+      this.resetParentLink(childId, id);
+    });
+    this.children.set(id, children.filter(id => this.parent.get(id)));
+    this.parent.set(id, parent);
+    this.children.get(parent)?.push(id);
+    this.atomSets.set(id, new pile.Pile(atoms));
+    return {
+      parent,
+      children
+    };
+  }
+  resetParentLink(childId, id) {
+    const parentId = this.parent.get(childId);
+    if (parentId === undefined) {
+      return;
+    }
+    const childs = this.children.get(parentId);
+    if (!childs) {
+      return;
+    }
+    const childIndex = childs.indexOf(childId);
+    childs.splice(childIndex, 1);
+    this.parent.set(childId, id);
+  }
+  remove(id) {
+    try {
+      assert.assert(this.parent.has(id), 'sgid is not in the forest');
+      assert.assert(this.children.has(id), 'sgid is not in the forest');
+    } catch (e) {
+      KetcherLogger.KetcherLogger.error('sgroupForest.ts::SGroupForest::remove', e);
+    }
+    const parentId = this.parent.get(id);
+    if (parentId === undefined) return;
+    const childs = this.children.get(parentId);
+    if (!childs) return;
+    this.children.get(id)?.forEach(childId => {
+      this.parent.set(childId, parentId);
+      this.children.get(parentId)?.push(childId);
+    });
+    const i = childs.indexOf(id);
+    childs.splice(i, 1);
+    this.children.delete(id);
+    this.parent.delete(id);
+    this.atomSets.delete(id);
+  }
+}
+function checkOverlapping(struct, sGroupType, atoms = []) {
+  const searchFunction = {
+    common: sid => {
+      const sg = struct.sgroups.get(sid);
+      if (sg?.type === 'DAT') return false;
+      const sgAtoms = sgroup.SGroup.getAtoms(struct, sg);
+      return sgAtoms.length < atoms.length ? sgAtoms.some(aid => !atoms.includes(aid)) : atoms.some(aid => !sgAtoms.includes(aid));
+    },
+    queryComponent: sid => {
+      const sg = struct.sgroups.get(sid);
+      if (sg?.type !== 'queryComponent') return false;
+      const sgAtoms = sgroup.SGroup.getAtoms(struct, sg);
+      return atoms.some(aid => sgAtoms.includes(aid));
+    }
+  };
+  const sgroups = atoms.reduce((res, aid) => {
+    const atom = struct.atoms.get(aid);
+    return atom ? res.union(atom.sgs) : res;
+  }, new pile.Pile());
+  return Array.from(sgroups).some(searchFunction[sGroupType]);
+}
+
+exports.SGroupForest = SGroupForest;
+exports.checkOverlapping = checkOverlapping;
+//# sourceMappingURL=sgroupForest.js.map

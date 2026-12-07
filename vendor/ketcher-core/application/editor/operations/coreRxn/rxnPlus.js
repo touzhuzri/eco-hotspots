@@ -1,0 +1,63 @@
+/****************************************************************************
+ * Copyright 2021 EPAM Systems
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ ***************************************************************************/
+'use strict';
+
+Object.defineProperty(exports, '__esModule', { value: true });
+
+class RxnPlusAddOperation {
+  addRxnPlusChangeModel;
+  deleteRxnPlusChangeModel;
+  rxnPlus;
+  priority = 2;
+  constructor(addRxnPlusChangeModel, deleteRxnPlusChangeModel) {
+    this.addRxnPlusChangeModel = addRxnPlusChangeModel;
+    this.deleteRxnPlusChangeModel = deleteRxnPlusChangeModel;
+    this.rxnPlus = this.addRxnPlusChangeModel();
+  }
+  execute(renderersManager) {
+    this.rxnPlus = this.addRxnPlusChangeModel(this.rxnPlus);
+    renderersManager.addRxnPlus(this.rxnPlus);
+  }
+  invert(renderersManager) {
+    if (this.rxnPlus) {
+      this.deleteRxnPlusChangeModel(this.rxnPlus);
+      renderersManager.deleteRxnPlus(this.rxnPlus);
+    }
+  }
+}
+class RxnPlusDeleteOperation {
+  rxnPlus;
+  deleteRxnPlusChangeModel;
+  addRxnPlusChangeModel;
+  priority = 2;
+  constructor(rxnPlus, deleteRxnPlusChangeModel, addRxnPlusChangeModel) {
+    this.rxnPlus = rxnPlus;
+    this.deleteRxnPlusChangeModel = deleteRxnPlusChangeModel;
+    this.addRxnPlusChangeModel = addRxnPlusChangeModel;
+  }
+  execute(renderersManager) {
+    this.deleteRxnPlusChangeModel(this.rxnPlus);
+    renderersManager.deleteRxnPlus(this.rxnPlus);
+  }
+  invert(renderersManager) {
+    this.addRxnPlusChangeModel(this.rxnPlus);
+    renderersManager.addRxnPlus(this.rxnPlus);
+  }
+}
+
+exports.RxnPlusAddOperation = RxnPlusAddOperation;
+exports.RxnPlusDeleteOperation = RxnPlusDeleteOperation;
+//# sourceMappingURL=rxnPlus.js.map

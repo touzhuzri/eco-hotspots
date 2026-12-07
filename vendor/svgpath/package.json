@@ -1,0 +1,35 @@
+{
+  "name": "svgpath",
+  "version": "2.7.0",
+  "description": "Low level toolkit for SVG paths transformations.",
+  "keywords": [
+    "svg",
+    "path",
+    "transform",
+    "scale",
+    "translate",
+    "rotate",
+    "matrix"
+  ],
+  "license": "MIT",
+  "funding": "https://github.com/fontello/svg2ttf?sponsor=1",
+  "repository": "fontello/svgpath",
+  "scripts": {
+    "lint": "eslint .",
+    "test": "npm run lint && node --test \"test/*.js\"",
+    "coverage": "c8 --include index.js --include \"lib/**\" -r text -r html -r lcov node --test \"test/*.js\"",
+    "benchmark": "benchmark/benchmark.js",
+    "benchmark-prepare": "mkdir -p benchmark/implementations/2.4.1 && git checkout 2.4.1 && cp index.js benchmark/implementations/2.4.1 && cp -R --parents **/*.js benchmark/implementations/2.4.1 && git checkout master"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "lib/"
+  ],
+  "devDependencies": {
+    "benchmark": "^2.1.1",
+    "c8": "^12.0.0",
+    "eslint": "^10.16.0",
+    "neostandard": "^0.14.1"
+  }
+}

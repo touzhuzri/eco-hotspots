@@ -30,7 +30,7 @@
 - **待机 3D 分子**：从 LOTUS SMILES 离线生成 3D 构象，在待机介绍卡里显示球棍模型；拖动旋转、滚轮缩放不会退出世界树，点击 3D 视口外才返回。未生成 3D 的分子自动回退 2D 结构式。
 - **领养**：每颗分子只能被领养一次；可留名或匿名显示“神秘用户”；同一访客可领养多颗、可改名。领养信息只在该分子卡片中可见。
 - **探索工具**：搜索、随机漫游、今日分子、类群/层位/化学分类/来源科筛选、附近分子、精选分子、收藏、对比、分享链接、下载资料。
-- **响应式**：桌面双栏 + 顶部导航；移动端抽屉式探索栏。大屏按 1440×900 设计稿等比放大界面浮层，WebGL 场景保持全屏。
+- **响应式**：桌面双栏 + 顶部导航；移动端抽屉式探索栏。大屏按 1920×1080 设计框缩放界面浮层（1–1.5 倍），WebGL 场景保持全屏；渲染倍率按视口像素预算自适应，见 `src/display.js`。
 
 ## 操作
 
@@ -63,15 +63,21 @@
 
 只想单独调试 AI：`./start-ai.sh`（Windows 用 `start-ai.cmd`）；暂时不启动 AI：`AI_DISABLED=1 ./start.sh`。
 
-### AI 分析（可选，Step 1）
+### 通用智能体 harness（可选）
 
-1. 在 `ai/.env` 填写 GLM / DeepSeek / MiMo 的 API Key（也可以启动后在右上角 ⚙ → AI / API 里填）
+1. 在 `ai/.env` 填写 GLM / DeepSeek / MiMo 的 API Key（也可以进入智能体工作台后，在右侧「模型设置」抽屉里填）
 2. 直接运行 `./start.sh daemon`（Windows 用 `start-windows.cmd`），AI 代理会一并启动；站点把 `/api/ai` 代理到本机 `8790`
-3. 打开页面底部 AI 分析坞，或右上角 ⚙ 配置服务商 / Base URL / 模型 / Key；同一面板的「多模态 / 视觉模型」可单独配置识图模型，并点「测试识图」验证
-4. 知识库分两层：内置的 **LOTUS 数据集卡片 + 开发参考论文 + 权威网站**（`data/kb-seed/`，不可删除），以及你上传的 PDF / Word / CSV；回答会自动检索并标注《文件名》第 N 段、论文 DOI 或网站 URL
-5. 识图：在 AI 坞点「识图」上传结构式、图表或照片，视觉模型先描述图片，再交给主模型调用 LOTUS 工具核对。可在右上角 ⚙ →「多模态 / 视觉模型」里单独配置并测试，纯文本模型无法识图
+3. 世界树界面只负责浏览与筛选（零 AI）；点顶部中央「智能体」切换进入智能体工作台。工作台是通用 harness 控制台：左侧会话栏 + 中央对话流（思考 / 文本增量 / 工具轨迹 / todo 卡）+ 底部输入框；「工具与工作区」抽屉列出当前注册工具、插件与工作区文件；「模型设置」可配置服务商 / Base URL / 模型 / Key 与视觉模型
+4. 工具是通用的：工作区文件（list/read/write/edit）、任务清单与会话记忆（todo/memory，按会话跨轮次保留）、运行代码（`run_code` 子进程）、插件管理（`plugin_manager`：Agent 能在工作区写好插件包后自行安装并调用新工具）、以及插件贡献的工具。工作区默认是仓库根 `workspace/` 沙箱；新建会话时可填本机文件夹路径把它登记为项目并绑定到该会话（每次对话都以会话绑定的目录为根工作），也能在抽屉里把本机任意文件夹添加为项目工作区并切换浏览根，还能把本地文件/文件夹上传导入当前工作区。旧的 LOTUS 专用问答面（查询 / 相似分子 / 知识库 / 图表 / 场景卡）已随旧工具一并移除，备份在 `scratch/backup-harness/`，不再由智能体提供；世界树静态站的数据与浏览功能不受影响
+5. 识图：智能体输入框旁点「📎」上传结构式、图表或照片（也可拖放 / 粘贴），大图会先在浏览器前端压缩；视觉模型先描述图片，再交给主模型结合上下文回答。纯文本模型无法识图，可在「模型设置 → 视觉模型」里单独配置并点「测试识图」验证
 
-AI 代理没有 npm 依赖；相似分子索引已生成在 `data/similarity/`，可用 `pipeline/build-molecule-similarity.py` 重建。内置知识库种子在 `data/kb-seed/`（随仓库提交），运行时正文和向量存在本机 `data/kb/`，已在 `.gitignore` 中忽略。详见 [`ai/README.md`](ai/README.md) 和 [`data/kb-seed/README.md`](data/kb-seed/README.md)。
+AI 代理没有 npm 依赖；`ai/.env` 与 `.run/ai-config.json` 中的 Key 只保存在本机服务端，不进仓库。详见 [`ai/README.md`](ai/README.md)。
+
+**AI 内核结构（harness + 插件系统）**：后端 `ai/server.mjs` 是薄入口（顶层 await 装配运行时），组合根在 `ai/agent/runtime.mjs`，路由在 `ai/agent/http.mjs`（含 `/api/ai/plugins` 与 `/api/ai/workspace/*`），`core/` 是通用内核（工具契约与注册表、AgentLoop、权限预设、上下文压缩、插件管理器 `plugin-manager.mjs`），`tools/` 只注册通用工具包（workspace / task-memory / run-code，由 `build.mjs` 组装），`data/workspace.mjs` 是工作区文件服务，`llm/` 是服务商配置与 OpenAI 兼容流式客户端。前端工作台是三层：`src/agent/core/`（会话存储 / 历史投影 / 格式化 / 目录数据）、`src/agent/client/`（SSE 与 API 客户端）、`src/agent/ui/`（线程 / 卡片 / 输入区 / 抽屉），`src/agent/mountAgent.js` 只负责装配，对外契约不变。
+
+**扩展方式有两条**：一是内置工具包——在 `ai/tools/` 新建工具包（用 `defineTool` 定义 name/description/parameters/permission/timeoutMs，`execute` 返回结果），在 `ai/tools/build.mjs` 注册即可；二是插件——插件是一个目录（含 `harness.plugin.json` 清单 + 入口模块导出 `activate(ctx)`，经 `ctx.registerTool(def)` 注册工具并拿到注销函数）。
+
+**插件系统**：内置插件在 `ai/plugins/`（不可覆盖、不可删除，随仓库提交，示例 `time-context` 贡献 `now_time` 工具）；用户插件装在仓库根 `plugins/`（可装可删，启停状态持久化在 `.run/plugins.json`，重启自动恢复）。安装有三种方式：从工作区目录安装（在工作区写好含清单的插件目录，填路径一键安装并启用）、导入 zip 包（根目录含 `harness.plugin.json`，服务端零依赖解包校验后安装），或提交 JSON bundle（清单 + 文件映射）。此外智能体自身也能自安装：用文件工具在当前工作区写好插件包后调用 `plugin_manager install_bundle`，以返回的 `application` 状态为准，随后直接调用新工具。插件是本机可信代码，与 `run_code` 同信任级，只能来自内置目录、用户插件目录、工作区复制或显式上传的包；工具名冲突会拒绝激活。远程市场索引暂未接（仅留接口位）。权限预设由环境变量 `AI_PERMISSION_PRESET=standard|local-only|locked` 切换（standard 允许全部非 external；local-only 禁止 run 与 external；locked 只允许只读工具）。健康检查 `/api/ai/health` 返回当前 `permissionPreset`、`plugins` 摘要、当前工作区项目与工具清单（含插件贡献的工具）。
 
 ### 方式 B：只预览前端
 

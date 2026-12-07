@@ -11,12 +11,139 @@
   <link rel="icon" type="image/png" href="assets/favicon-64.png" sizes="64x64" />
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
   <meta name="theme-color" content="#07150d" />
-  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/styles.css?v=20261305" />
+  <link rel="stylesheet" href="css/agent.css?v=20261305" />
   <script type="importmap">
   {
     "imports": {
       "three": "/vendor/three/three.module.js",
-      "three/addons/": "/vendor/three/addons/"
+      "three/addons/": "/vendor/three/addons/",
+      "react": "/vendor/react/index.js",
+      "react/jsx-runtime": "/vendor/react/jsx-runtime.js",
+      "react-dom": "/vendor/react-dom/index.js",
+      "react-dom/client": "/vendor/react-dom/client.js",
+      "scheduler": "/vendor/scheduler/index.js",
+      "ketcher-core": "/vendor/ketcher-core/index.js",
+      "ketcher-react": "/vendor/ketcher/dist/index.js",
+      "@emotion/react": "/vendor/@emotion/react/index.js",
+      "@emotion/styled": "/vendor/@emotion/styled/index.js",
+      "@emotion/cache": "/vendor/@emotion/cache/index.js",
+      "@emotion/serialize": "/vendor/@emotion/serialize/index.js",
+      "@emotion/utils": "/vendor/@emotion/utils/index.js",
+      "@emotion/use-insertion-effect-with-fallbacks": "/vendor/@emotion/use-insertion-effect-with-fallbacks/index.js",
+      "@emotion/weak-memoize": "/vendor/@emotion/weak-memoize/index.js",
+      "@emotion/is-prop-valid": "/vendor/@emotion/is-prop-valid/index.js",
+      "@mui/material": "/vendor/@mui/material/index.js",
+      "@mui/material/": "/vendor/@mui/material/",
+      "@mui/system": "/vendor/@mui/system/index.js",
+      "@mui/system/": "/vendor/@mui/system/",
+      "@mui/utils": "/vendor/@mui/utils/index.js",
+      "@mui/utils/": "/vendor/@mui/utils/",
+      "@mui/private-theming": "/vendor/@mui/private-theming/index.js",
+      "@mui/private-theming/": "/vendor/@mui/private-theming/",
+      "@mui/styled-engine": "/vendor/@mui/styled-engine/index.js",
+      "@popperjs/core": "/vendor/@popperjs/core/dist/esm/popper.js",
+      "react-transition-group": "/vendor/react-transition-group/esm/index.js",
+      "react-transition-group/": "/vendor/react-transition-group/esm/",
+      "react-is": "/vendor/react-is/index.js",
+      "csstype": "/vendor/csstype/index.js",
+      "prop-types": "/vendor/prop-types/index.js",
+      "clsx": "/vendor/clsx/index.js",
+      "lodash": "/vendor/lodash/index.js",
+      "lodash/fp": "/vendor/lodash/fp.js",
+      "cfb": "/vendor/cfb/index.js",
+      "paper": "/vendor/paper/index.js",
+      "subscription": "/vendor/subscription/index.js",
+      "i18next": "/vendor/i18next/index.js",
+      "i18next-icu": "/vendor/i18next-icu/index.js",
+      "react-i18next": "/vendor/react-i18next/index.js",
+      "jsonschema": "/vendor/jsonschema/index.js",
+      "tslib": "/vendor/tslib/tslib.es6.mjs",
+      "@formatjs/fast-memoize": "/vendor/@formatjs/fast-memoize/lib/index.js",
+      "@formatjs/icu-messageformat-parser": "/vendor/@formatjs/icu-messageformat-parser/lib/index.js",
+      "@formatjs/icu-messageformat-parser/": "/vendor/@formatjs/icu-messageformat-parser/lib/",
+      "@formatjs/ecma402-abstract": "/vendor/@formatjs/ecma402-abstract/index.js",
+      "@formatjs/ecma402-abstract/": "/vendor/@formatjs/ecma402-abstract/",
+      "@formatjs/icu-skeleton-parser": "/vendor/@formatjs/icu-skeleton-parser/index.js",
+      "@formatjs/icu-skeleton-parser/": "/vendor/@formatjs/icu-skeleton-parser/",
+      "@formatjs/intl-localematcher": "/vendor/@formatjs/intl-localematcher/lib/index.js",
+      "ajv/dist/runtime/ucs2length": "/vendor/ajv/dist/runtime/ucs2length.js",
+      "file-saver": "/vendor/file-saver/index.js",
+      "font-face-observer": "/vendor/font-face-observer/index.js",
+      "redux": "/vendor/redux/index.js",
+      "react-redux": "/vendor/react-redux/index.js",
+      "redux-thunk": "/vendor/redux-thunk/index.js",
+      "redux-logger": "/vendor/redux-logger/index.js",
+      "reselect": "/vendor/reselect/index.js",
+      "react-contexify": "/vendor/react-contexify/index.js",
+      "react-contexify/ReactContexify.css": "/vendor/react-contexify/ReactContexify.css",
+      "react-device-detect": "/vendor/react-device-detect/index.js",
+      "react-dropzone": "/vendor/react-dropzone/index.js",
+      "react-intersection-observer": "/vendor/react-intersection-observer/index.js",
+      "use-resize-observer/polyfilled": "/vendor/use-resize-observer/polyfilled.js",
+      "use-sync-external-store": "/vendor/use-sync-external-store/index.js",
+      "use-sync-external-store/shim": "/vendor/use-sync-external-store/shim/index.js",
+      "use-sync-external-store/with-selector": "/vendor/use-sync-external-store/with-selector.js",
+      "ua-parser-js": "/vendor/ua-parser-js/index.js",
+      "attr-accept": "/vendor/attr-accept/index.js",
+      "file-selector": "/vendor/file-selector/index.js",
+      "file-selector/mime": "/vendor/file-selector/mime.js",
+      "@juggle/resize-observer": "/vendor/@juggle/resize-observer/index.js",
+      "lexical": "/vendor/lexical/index.js",
+      "@lexical/react/LexicalComposer": "/vendor/@lexical/react/LexicalComposer.js",
+      "@lexical/react/LexicalRichTextPlugin": "/vendor/@lexical/react/LexicalRichTextPlugin.js",
+      "@lexical/react/LexicalContentEditable": "/vendor/@lexical/react/LexicalContentEditable.js",
+      "@lexical/react/LexicalErrorBoundary": "/vendor/@lexical/react/LexicalErrorBoundary.js",
+      "@lexical/react/LexicalComposerContext": "/vendor/@lexical/react/LexicalComposerContext.js",
+      "@lexical/react/LexicalAutoFocusPlugin": "/vendor/@lexical/react/LexicalAutoFocusPlugin.js",
+      "@lexical/react/LexicalHistoryPlugin": "/vendor/@lexical/react/LexicalHistoryPlugin.js",
+      "@lexical/selection": "/vendor/@lexical/selection/index.js",
+      "@lexical/rich-text": "/vendor/@lexical/rich-text/index.js",
+      "hoist-non-react-statics": "/vendor/hoist-non-react-statics/index.js",
+      "stylis": "/vendor/stylis/index.js",
+      "@babel/runtime/helpers/extends": "/vendor/@babel/runtime/helpers/extends.js",
+      "intl-messageformat": "/vendor/intl-messageformat/lib/index.js",
+      "intl-messageformat/": "/vendor/intl-messageformat/lib/",
+      "d3": "/vendor/d3/dist/d3.mjs",
+      "d3-array": "/vendor/d3-array/dist/d3-array.mjs",
+      "d3-axis": "/vendor/d3-axis/dist/d3-axis.mjs",
+      "d3-brush": "/vendor/d3-brush/dist/d3-brush.mjs",
+      "d3-chord": "/vendor/d3-chord/dist/d3-chord.mjs",
+      "d3-color": "/vendor/d3-color/dist/d3-color.mjs",
+      "d3-contour": "/vendor/d3-contour/dist/d3-contour.mjs",
+      "d3-delaunay": "/vendor/d3-delaunay/dist/d3-delaunay.mjs",
+      "d3-dispatch": "/vendor/d3-dispatch/dist/d3-dispatch.mjs",
+      "d3-drag": "/vendor/d3-drag/dist/d3-drag.mjs",
+      "d3-dsv": "/vendor/d3-dsv/dist/d3-dsv.mjs",
+      "d3-ease": "/vendor/d3-ease/dist/d3-ease.mjs",
+      "d3-fetch": "/vendor/d3-fetch/dist/d3-fetch.mjs",
+      "d3-force": "/vendor/d3-force/dist/d3-force.mjs",
+      "d3-format": "/vendor/d3-format/dist/d3-format.mjs",
+      "d3-geo": "/vendor/d3-geo/dist/d3-geo.mjs",
+      "d3-hierarchy": "/vendor/d3-hierarchy/dist/d3-hierarchy.mjs",
+      "d3-interpolate": "/vendor/d3-interpolate/dist/d3-interpolate.mjs",
+      "d3-path": "/vendor/d3-path/dist/d3-path.mjs",
+      "d3-polygon": "/vendor/d3-polygon/dist/d3-polygon.mjs",
+      "d3-quadtree": "/vendor/d3-quadtree/dist/d3-quadtree.mjs",
+      "d3-random": "/vendor/d3-random/dist/d3-random.mjs",
+      "d3-scale": "/vendor/d3-scale/dist/d3-scale.mjs",
+      "d3-scale-chromatic": "/vendor/d3-scale-chromatic/dist/d3-scale-chromatic.mjs",
+      "d3-selection": "/vendor/d3-selection/dist/d3-selection.mjs",
+      "d3-shape": "/vendor/d3-shape/dist/d3-shape.mjs",
+      "d3-time": "/vendor/d3-time/dist/d3-time.mjs",
+      "d3-time-format": "/vendor/d3-time-format/dist/d3-time-format.mjs",
+      "d3-timer": "/vendor/d3-timer/dist/d3-timer.mjs",
+      "d3-transition": "/vendor/d3-transition/dist/d3-transition.mjs",
+      "d3-zoom": "/vendor/d3-zoom/dist/d3-zoom.mjs",
+      "svgpath": "/vendor/svgpath/index.js",
+      "html-parse-stringify": "/vendor/html-parse-stringify/dist/html-parse-stringify.module.js",
+      "void-elements": "/vendor/void-elements/index.js",
+      "events": "/vendor/events-shim/index.js",
+      "@emotion/hash": "/vendor/@emotion/hash/index.js",
+      "@emotion/unitless": "/vendor/@emotion/unitless/index.js",
+      "@emotion/memoize": "/vendor/@emotion/memoize/index.js",
+      "@emotion/sheet": "/vendor/@emotion/sheet/index.js",
+      "@babel/runtime/helpers/esm/extends": "/vendor/@babel/runtime/helpers/esm/extends.js"
     }
   }
   </script>
@@ -71,6 +198,17 @@
       <p class="meta-note" id="metaNote"></p>
     </header>
 
+    <div class="world-topbar" id="worldTopbar">
+      <div class="world-search-slot" id="worldSearchSlot"></div>
+      <div class="bottom-dock" id="bottomDock" aria-label="探索、层位、视角与隔空操作"></div>
+      <div class="world-mode-slot" id="worldModeSlot">
+        <button type="button" class="mode-switch is-docked" id="modeToggle" aria-label="在世界树与智能体之间切换" title="切换世界树 / 智能体">
+          <span class="mode-opt is-active" data-mode-opt="tree">世界树</span>
+          <span class="mode-opt" data-mode-opt="agent">智能体</span>
+        </button>
+      </div>
+    </div>
+
     <main class="layout">
       <section class="scene-panel" aria-label="生态树场景">
         <div class="scene" id="scene"></div>
@@ -80,8 +218,6 @@
     </main>
 
     <aside class="explore-rail" id="exploreRail" aria-label="探索导航"></aside>
-    <div class="bottom-dock" id="bottomDock" aria-label="层位与视角"></div>
-    <div class="ai-dock" id="aiDock" aria-label="AI 数据分析"></div>
     <div class="idle-intro" id="idleIntro" aria-hidden="true" hidden></div>
 
     <footer class="footer">
@@ -93,10 +229,25 @@
       </p>
     </footer>
   </div>
+
+  <!-- 智能体工作台：与世界树同页切换，界面代码在 src/agent/、样式在 css/agent.css -->
+  <section class="agent-view" id="agentView" hidden aria-label="智能体工作台">
+    <canvas id="agentFireworks" class="agent-fireworks" aria-hidden="true"></canvas>
+    <div id="agentApp"></div>
+  </section>
+  <canvas id="snowOverlay" class="snow-overlay" aria-hidden="true"></canvas>
+  <div class="winter-frame" aria-hidden="true">
+    <i class="wf wf-tl">❄</i><i class="wf wf-tr">❄</i>
+    <i class="wf wf-bl">❄</i><i class="wf wf-br">❄</i>
+  </div>
+  <div class="spring-frame" aria-hidden="true">
+    <i class="sp sp-tl"></i><i class="sp sp-tr"></i>
+    <i class="sp sp-bl"></i><i class="sp sp-br"></i>
+  </div>
   <script>
     // 生产环境如“分子领养”服务不在同源 /api，可在这里指定完整地址：
     // window.ECO_CLAIM_ENDPOINT = "https://your-claim-server/api";
   </script>
-  <script type="module" src="src/main.js"></script>
+  <script type="module" src="src/main.js?v=20261305"></script>
 </body>
 </html>
