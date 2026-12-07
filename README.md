@@ -1,332 +1,198 @@
-# 世界之树
+# 天然产物 · 世界树与 AI 科研工作台
 
-天然产物 AI 分析与可视化 Web 应用。一棵由 LOTUS 天然产物结构组成的 WebGL 星点世界树。
+一个把 **LOTUS 天然产物世界树**、**通用智能体**、**化学结构工作台**和**谱图分析工具**整合在一起的教学与科研演示项目。
 
-面向天然产物学习、科学传播与数据探索的 Web 应用。
-
-每一颗星是一个天然产物结构；树冠、树干、根际与土壤对应来源生物的生态位置。可以缩放、检索、点亮、连线，也可以领养一颗属于自己的分子。
-
-站内 AI 分析坞不是普通聊天框：它直接查询 LOTUS 数据、检索知识库、读论文、识图、画图，并驱动 3D 场景。所有数字都走工具，关键结论都给出来源。
+世界树部分用 WebGL 点云呈现约 22.7 万个天然产物结构，每颗星关联一个结构、来源物种与生态层位；智能体部分提供可切换会话、附件解析、工具调用、化学结构分析、相似分子检索、论文匹配与离线谱图处理，不要求绑定世界树或某个项目目录。
 
 **在线体验：** <http://play.simpfun.cn:41018/>
 
-![世界树](docs/preview-tree.png)
+<p align="center">
+  <img src="docs/preview-spring.png" width="32%" alt="春意盎然主题：绿色世界树与春日花瓣">
+  <img src="docs/preview-winter.png" width="32%" alt="冬日雪境主题：雪冠世界树与全屏飘雪">
+  <img src="docs/preview-newyear.png" width="32%" alt="岁序春灯主题：烟花、灯笼与节庆世界树">
+</p>
+
+<p align="center"><sub>春意盎然 · 冬日雪境 · 岁序春灯</sub></p>
+
+<details>
+<summary>更多界面预览</summary>
 
 ![闲置星点钟表](docs/preview-clock.png)
 
 ![待机 3D 分子](docs/preview-3d.png)
 
-> 仅作科学传播与教学演示，**不构成任何用药建议**。
+</details>
+
+> 仅用于科学传播、教学和实验数据辅助分析，**不构成医学、药学或用药建议**。
 
 ---
 
-## AI 分析
+## 主要功能
 
-打开页面底部的 AI 分析坞，直接问：
+### 世界树
 
-```text
-哪个科的黄酮最多？画分布图，并带我去看。
-```
+- **22.7 万结构星点**：按天空、冠层、树干、根际、土壤等生态层位分布。
+- **自由观察**：旋转、缩放、惯性拖动、置景总览、冠层/根系快速定位和第一人称漫游。
+- **二十四节气**：地面节气环、节气刻度与当前节气提示。
+- **闲置钟表**：长时间无交互后，星点重组为表盘，节令纹理与校徽点阵参与构图。
+- **分子详情**：名称、分子式、分子量、XLogP、TPSA、环数、氢键供体/受体、分类、来源物种、生态说明与数据来源。
+- **结构展示**：RDKit.js 在本地计算属性并渲染 2D 结构，按需加载 3D 构象。
+- **检索与探索**：名称/来源搜索、类群/层位/化学分类/来源科筛选、随机漫游、今日分子、附近分子、收藏、对比与分享链接。
+- **统一顶部控制条**：搜索、探索、层位计数、视角切换、节气、隔空手势、帮助与“世界树 / 智能体”切换集中在同一区域，窄屏自动分行。
 
-```text
-检索 quercetin 近五年的论文，优先 Nature，给出标题、期刊、年份和 DOI。
-```
+### 通用智能体
 
-```text
-上传一张植物照片或结构式，判断可能的科/分子，查 LOTUS、找相似分子，并说明不确定性。
-```
+- **独立工作台**：左侧会话列表、中央对话流、底部输入区；支持多会话、会话搜索、归档、置顶与运行状态。
+- **附件与多模态**：可上传或拖入图片、PPTX、DOCX、PDF、Excel、CSV、文本等文件；支持多附件连续添加和大图压缩；视觉模型可参与识图。
+- **文档与数据提取**：从 PPT/Excel/CSV 中提取表格结构，识别缺失字段，生成可复核的数据说明。
+- **工具调用**：思考过程、工具轨迹、结果卡片、状态和 todo 都显示在对话流中。
+- **工作区可选**：默认无需绑定工作区即可聊天；也可以把任意本机目录登记为项目并绑定到某个会话，文件工具和代码工具只在该目录内工作。
+- **图表输出**：可用 `render_chart` 生成折线图、柱状图等，并复制 SVG 或导出 PNG/SVG。
+- **插件扩展**：内置插件与用户插件并存，Agent 可在工作区中写插件并通过 `plugin_manager` 安装和调用新工具。
+- **主题同步**：春意盎然、雪境圣诞、岁序春灯等主题可同步影响世界树与智能体；智能体另有暖砂、苔原、暮光等配色。
 
-能力一览：
+### 化学结构工作台
 
-- **数据分析**：LOTUS 227,319 条记录的真实查询、聚合、图表与 3D 定位，数字不靠模型记忆。
-- **表格分析**：上传 CSV / Excel，`analyze_table` 做分组计数、求和、平均、最小/最大，并自动生成柱状图；统计不经过模型手算。
-- **可点开核对**：AI 工具返回的分子会显示为 chip，点一下收起对话、打开右侧详情卡并在 3D 树中定位。
-- **数据核对**：`verify_claim` 把资料/论文里的数量断言与 LOTUS 实际统计做确定性比较，差异大时生成「数据核对」卡片并写进研究简报。
-- **RAG 溯源**：系统知识库（LOTUS 卡片 / 论文 / 权威网站）+ 用户上传 PDF/Word/Excel/PPT/CSV，回答标注《文件名》第 N 段或 DOI/URL。
-- **研究任务**：计划 → 工具执行 → 反思 → 结论，可导出 Markdown 研究简报，可「继续上次」；最近研究同时保存在浏览器和服务端匿名会话，换设备也能恢复。
-- **多模态**：图片先结构化（主体 / 科属候选 / 分子候选 / 置信度 / 不确定项），再自动查 LOTUS、找相似、画分布图。
-- **外部文献**：OpenAlex / Crossref / Europe PMC / Nature 直接检索；知网、万方、Web of Science 提供官方检索入口，不抓取受限全文。
-- **可停止**：点「■」会同时中止浏览器请求和服务端模型/工具调用。
-- **公网防护**：可锁定配置写操作、设置管理令牌、按 IP 限流并限制并发，保护演示 Key 和额度。
+通过智能体输入框旁的 `＋` 菜单分别进入独立功能，不挤在同一页面：
 
-架构与演示材料：
+- **分子画布与分析**：绘制原子、键、链、环、模板、官能团、电荷、自由基、同位素、顺反/楔形立体，支持选择移动、擦除、撤销重做、缩放，以及 SMILES/MOL 导入导出、SVG/PNG 复制与下载。
+- **结构校验**：RDKit.js 在本地解析 SMILES/MOL、规范化结构并计算分子式、分子量、XLogP、TPSA、HBD/HBA、可旋转键、环数、sp³ 比例等属性。
+- **LOTUS 检索**：在约 22.7 万条 LOTUS 有机分子中按名称、分子式、类别或来源科检索。
+- **结构相似检索**：对任意绘制或输入的 SMILES 使用 Morgan 指纹与 Tanimoto 相似度检索整体相似分子、子结构和扩展类比分子；结果附带 2D 结构预览。
+- **论文匹配**：根据结构或 DOI 自动匹配论文元数据，优先使用 OpenAlex/Crossref；网络失败、超时或离线时保留缓存并明确降级状态。
+- **画布兼容策略**：Ketcher 与 Indigo 已按 Apache-2.0 本地 vendor；当前静态部署中 Ketcher 的 ESM 加载仍存在兼容问题，因此实际画布回退到 **JSME（BSD-3-Clause）**，Indigo/RDKit 仍负责结构转换、校验和属性计算。该回退不依赖运行期 CDN。
 
-- [`docs/AI-ARCHITECTURE.md`](docs/AI-ARCHITECTURE.md)：AI 架构、研究任务、多模态、RAG 与文献检索流程图
-- [`docs/DEMO-SCRIPTS.md`](docs/DEMO-SCRIPTS.md)：2–3 分钟演示脚本
-- [`docs/rag-eval.md`](docs/rag-eval.md)：30 题检索评测与 Cite@4
-- [`docs/agent-eval.md`](docs/agent-eval.md)：18 条 Agent 任务级评测与基线
-- [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)：运行指标与测量方法
-- [`docs/PUBLISH.md`](docs/PUBLISH.md)：公开发布前的检查清单
+### 离线谱图分析
 
----
+`＋` 菜单中分别提供：
 
-## 技术架构
+- **UV-Vis 紫外可见**
+- **IR 红外**
+- **荧光光谱**
+- **NMR 核磁**
 
-```text
-浏览器（WebGL 世界树 + AI 分析坞）
-        │  同源 /api
-        ▼
-静态站 :SITE_PORT（唯一公开端口）
-        ├── /api/claim ──→ 领养服务 :8788 ──→ claims.jsonl
-        └── /api/ai    ──→ AI 服务 :8790
-                              ├── LOTUS 分片 / 相似度索引
-                              ├── 知识库 RAG（bge-m3 + BM25）
-                              ├── 对话 / 视觉 / 向量模型
-                              └── OpenAlex / Crossref / Europe PMC
-```
+支持导入 CSV/TSV、文本或 JCAMP-DX 等数据，进行平滑、基线、峰位与峰面积等本地计算，并把计算结果交给智能体解释。格式异常时可先由本地清洗，再让模型协助定位和修正数据格式。
 
-- **前端**：原生 ES Modules + Three.js + RDKit.js，无构建步骤；按 InChIKey 前缀分片加载 LOTUS 数据。
-- **服务**：静态站、领养、AI 均为零依赖 Node 服务；内部端口只绑定 `127.0.0.1`。
-- **AI**：模型通过 OpenAI 兼容接口调用；11 个服务端工具负责数据查询、表格统计、文献检索、识图与场景动作；复杂问题走“计划—执行—反思—简报”。
-- **证据**：数字走 LOTUS，文档给《文件名》第 N 段，论文给 DOI，网站给 URL；资料与 LOTUS 冲突时生成核对卡片。
+### 常用 Agent 工具
 
-完整说明见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`docs/AI-ARCHITECTURE.md`](docs/AI-ARCHITECTURE.md)、[`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md) 和参赛技术文档 [`docs/technical-report.pdf`](docs/technical-report.pdf)（18 页）。
-
----
-
-## 特性
-
-- **AI 分析坞**：数据查询、图表、3D 定位、RAG 引用、论文检索、识图、研究任务与研究简报，全部通过工具和来源约束。
-- **小助手导览**：每次进入都会询问是否带看；开始后用约 15 秒介绍世界树、左栏、右栏和 AI 研究台，讲完或点导览里的「跳过」都会打开 AI。快捷菜单可「带我穿梭群星」，镜头贴近星点再拉远，掠过冠层与根际。
-- **星点世界树**：约 22.7 万个 LOTUS 结构点，按生态层位分布，支持旋转、缩放、惯性拖动和第一人称漫游。
-- **二十四节气环**：地面节气刻度；生长入场时指针绕场一周，刻线逐条伸向节气文字。
-- **季节花瓣**：樱花、油菜花、银杏每次刷新随机出现一种，背景大花瓣 + 前景极淡花瓣。
-- **土壤长链烷烃**：从 LOTUS 的饱和无环烷烃库随机抽取，像蚯蚓一样浮现、翻动、消失。
-- **闲置钟表**：长时间无交互时，全部树点沿弧线成群飞散，重组成表盘；二十四节气环立起成为 24 格刻度，生成时/分/秒针。表盘底纹由星点按站点徽标的明暗遮罩采样组成。
-- **分子详情**：名称、分子式、质量、XLogP、环数、HBD/HBA、TPSA、分类、来源物种、生态说明与 LOTUS 来源。
-- **结构式**：按需加载 RDKit.js，在浏览器内计算并渲染暗色结构式。
-- **待机 3D 分子**：从 LOTUS SMILES 离线生成 3D 构象，在待机介绍卡里显示球棍模型；拖动旋转、滚轮缩放不会退出世界树，点击 3D 视口外才返回。未生成 3D 的分子自动回退 2D 结构式。
-- **领养**：每颗分子只能被领养一次；可留名或匿名显示“神秘用户”；同一访客可领养多颗、可改名。领养信息只在该分子卡片中可见。
-- **探索工具**：搜索、随机漫游、今日分子、类群/层位/化学分类/来源科筛选、附近分子、精选分子、收藏、对比、分享链接、下载资料。
-- **响应式**：桌面双栏 + 顶部导航；移动端抽屉式探索栏。大屏按 1920×1080 设计框缩放界面浮层（1–1.5 倍，宽屏单独加宽面板），WebGL 场景保持全屏；渲染倍率按视口像素预算自适应，见 `src/display.js`。
-
-## 操作
-
-| 操作 | 方式 |
+| 工具 | 用途 |
 | --- | --- |
-| 旋转 | 拖动 |
-| 缩放 | 滚轮 / 双指 |
-| 平移取景 | WASD |
-| 进入/退出第一人称 | `~` 键 |
-| 隐藏/恢复全部界面（含小助手） | `H` 键 |
-| 选中分子 | 点击星点 |
-| 返回说明 | 详情卡左上角 |
-| 全屏 | 加载页 F11 提示 / 点击提示 |
+| `chem_analyze` | SMILES/MOL 结构规范化、属性与结构卡 |
+| `chem_similar` | Morgan1024 + Tanimoto 相似分子检索 |
+| `chem_papers` | DOI 论文与 OpenAlex/Crossref 元数据 |
+| `chem_search` | LOTUS 名称、分子式、分类、来源科检索 |
+| `chem_lookup` | 按 InChIKey 或名称获取结构详情 |
+| `chem_substructure` | SMARTS/子结构检索 |
+| `uv_analyze` / `ir_analyze` / `fluorescence_analyze` / `nmr_analyze` | 离线谱图分析 |
+| `render_chart` | 将结构化数据渲染为对话内图表 |
+| `list_files` / `read_file` / `write_file` / `edit_file` | 会话工作区文件操作 |
+| `run_code` | 在会话工作区内运行 Node 代码 |
+| `plugin_manager` | 插件安装、启停与卸载 |
 
 ## 本地运行
 
-### 方式 A：完整功能（站点 + 领养 + AI）
-
-需要 Node.js 18+（推荐 22；AI 代理要求 20.12+）。
+需要 **Node.js 20.12+**（推荐 22）。完整启动会同时拉起静态站、内部领养服务和 AI 代理。
 
 ```bash
 ./start.sh daemon
-# 站点      http://127.0.0.1:5173/
-# AI API    http://127.0.0.1:5173/api/ai/health
-# 领养 API  http://127.0.0.1:5173/api/claim/health
 ./start.sh status
 ./start.sh stop
 ```
 
-`start.sh` 会同时启动静态站、内部领养服务和 AI 代理，并自动复用已运行的服务。Windows 使用 `start-windows.cmd`，同样会启动三个服务。
+Windows 使用：
 
-只想单独调试 AI：`./start-ai.sh`（Windows 用 `start-ai.cmd`）；暂时不启动 AI：`AI_DISABLED=1 ./start.sh`。
-
-### AI 分析
-
-1. 在 `ai/.env` 填写 DS / DS Pro / DS Flash / GLM / MiMo 的 API Key（也可以启动后在右上角 ⚙ → AI / API 里填；「服务商」和「常用向量」下拉会预填 Base URL / 模型）
-2. 直接运行 `./start.sh daemon`（Windows 用 `start-windows.cmd`），AI 代理会一并启动；站点把 `/api/ai` 代理到本机 `8790`
-3. 打开页面底部 AI 分析坞，或右上角 ⚙ 配置服务商 / Base URL / 模型 / Key；同一面板的「多模态 / 视觉模型」可单独配置识图模型，并点「测试识图」验证
-4. 知识库分两层：内置的 **LOTUS 数据集卡片 + 开发参考论文 + 权威网站**（`data/kb-seed/`，不可删除），以及你上传的 PDF / Word / CSV；回答会自动检索并标注《文件名》第 N 段、论文 DOI 或网站 URL
-5. 识图：在 AI 坞点「识图」上传结构式、图表或照片。视觉模型只输出结构化 JSON（主体、科属候选、分子候选、结构特征、置信度、不确定项），服务端再自动查 LOTUS、找相似分子、画分类分布并定位场景；低置信度候选不会自动查库。可在右上角 ⚙ →「多模态 / 视觉模型」里单独配置并测试
-6. 研究任务：点输入框旁「研究」，AI 先给出 2–4 步计划，再逐步调用工具；结束后由服务端生成研究反思（失败、空结果、缺来源、图片不确定），并导出包含计划、结论、反思、工具记录、图表数据和来源的 Markdown 简报。最近一次研究同时保存在本机浏览器和服务端匿名会话（`.run/ai-sessions.json`），换设备也能用「继续上次」恢复
-7. 向量模型可与对话模型分开配置：可用 SiliconFlow `https://api.siliconflow.cn/v1` + `BAAI/bge-m3`（免费档，需实名认证），或智谱 `https://open.bigmodel.cn/api/paas/v4` + `embedding-3`（需单独开通 Embedding 资源包）；切换后点知识库面板「重建向量」，再用 `node scripts/rag-eval.mjs` 跑检索评测
-8. 运行指标：`GET /api/ai/metrics` 返回对话数、模型调用耗时、工具成功率、视觉与文献检索次数，不含问题正文和 Key，可直接作为参赛材料的量化证据
-
-AI 代理没有 npm 依赖；相似分子索引已生成在 `data/similarity/`，可用 `pipeline/build-molecule-similarity.py` 重建。内置知识库种子在 `data/kb-seed/`（随仓库提交），运行时正文和向量存在本机 `data/kb/`，已在 `.gitignore` 中忽略。表格统计的演示文件是 `demo/table-demo.csv`；单元测试用 `npm test`，端到端测试用 `npm run test:e2e`（mock 模型，不消耗 API）。详见 [`ai/README.md`](ai/README.md)、[`docs/AI-ARCHITECTURE.md`](docs/AI-ARCHITECTURE.md) 和 [`data/kb-seed/README.md`](data/kb-seed/README.md)。
-
-### 方式 B：只预览前端
-
-```bash
-python -m http.server 5173
-# http://127.0.0.1:5173/
+```bat
+start-windows.cmd
 ```
 
-Three.js 与 addons 已放在 `vendor/three/`，页面不再依赖 unpkg 等外网 CDN；更新 Three 后执行：
+默认地址：
 
-```bash
-npm run vendor:three
-```
+| 用途 | 地址 |
+| --- | --- |
+| 站点 | <http://127.0.0.1:5173/> |
+| AI 健康检查 | <http://127.0.0.1:5173/api/ai/health> |
+| 领养健康检查 | <http://127.0.0.1:5173/api/claim/health> |
 
-如果同时需要领养，再开一个终端：
+只调试前端也可以运行 `python -m http.server 5173`；只调试 AI 使用 `./start-ai.sh`（Windows：`start-ai.cmd`）。
 
-```bash
-node deploy/claim-server.mjs
-# 本机 localhost:5173 会直连 127.0.0.1:8788/api
-```
+### 模型配置
 
-## 服务器 / 面板部署
+API Key 可以写入本机 `ai/.env`，也可以在智能体工作台的「模型设置」中填写。配置和用户密钥只保存在本机 `.run/`，不会进入仓库。
 
-完整的部署、备份、回滚、零环境应急与排障手册见 [`docs/DEPLOYMENT_HANDOVER.md`](docs/DEPLOYMENT_HANDOVER.md)。
+默认 AI 代理只监听 `127.0.0.1:8790`，由站点通过同源 `/api/ai` 代理访问。不要把 AI 端口直接暴露到公网。
 
-公网评审演示建议在 `ai/.env` 打开防护（默认值见 `ai/.env.example`）：`AI_CONFIG_LOCK=1` 锁定前端配置写操作，`AI_ADMIN_TOKEN` / `AI_SETTINGS_PASSWORD` 设置管理令牌和设置面板解锁密码（默认 `worldtree`，公网前务必修改），`AI_RATE_LIMIT_CHAT` / `AI_MAX_CONCURRENT_CHATS` 限制刷额度；站点代理会把真实来源 IP 以 `x-real-ip` 传给 AI 服务用于限流。
+## 离线与供应商依赖
 
-如果拿到的是校园离线一体包，先看包内 `README-FIRST.md`，解压后执行 `./install-offline.sh`。
-
-推荐直接使用根目录脚本。默认**前台运行**，适合 Docker / 面板托管，进程不会退出。
-
-```bash
-chmod +x start.sh
-./start.sh
-```
-
-其它命令：
-
-```bash
-./start.sh daemon   # 后台运行
-./start.sh status
-./start.sh stop
-./start.sh restart
-```
-
-### 端口
-
-只公开一个端口：
-
-| 用途 | 默认 | 说明 |
-| --- | --- | --- |
-| 站点 + `/api` | `5173` | 对外访问 |
-| 领养服务 | `8788` | 只绑定 `127.0.0.1`，由站点同源代理 |
-
-- 面板若注入 `$PORT`，脚本会优先使用它。
-- 也可以显式指定：
-
-```bash
-SITE_PORT=41018 ./start.sh
-```
-
-- 对外只需放行站点端口；**不需要暴露 8788**。
-- 同源领养地址：`http://<你的地址>:<端口>/api/claim/health`。
-
-### Node / mise
-
-- 项目 `.mise.toml` 固定 `node = "22.14.0"`。
-- 如果服务器的 mise `node` shim 尚未配置版本，`start.sh` 会尝试：
-  1. 查找 mise / nvm 已安装的真实 Node；
-  2. `mise install node@22.14.0`；
-  3. `mise use -g node@22.14.0`；
-  4. 重新进入脚本继续启动。
-
-手工兜底：
-
-```bash
-mise use -g node@22.14.0
-```
+- 前端依赖全部放在 `vendor/`，不使用运行期 CDN。
+- 版本、来源、许可证与关键校验信息记录在 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+- 主要组件：Three.js、RDKit.js、JSME、Ketcher、Indigo、MediaPipe、React/MUI 及化学工作台所需依赖。
+- 化学数据：LOTUS（CC0）；论文元数据：OpenAlex / Crossref。
+- 不包含商业 ChemDraw 或闭源化学 SDK。
 
 ## 数据
 
-- 结构、生物来源、分类、分子式、SMILES、描述符等均来自 **LOTUS Initiative frozen export 260413（CC0）**。
-- 快照约 **227,319** 条结构记录、**1,602** 个物种节点、**2,038** 个精选分子。
-- 元数据按 InChIKey 前两位分片压缩存放在 `data/molecules/`，按需加载。
-- 3D 构象按同样规则分片存放在 `data/molecules3d/`，由 LOTUS SMILES 经 RDKit ETKDG 离线生成；按需加载，缺失时回退 2D。
-- 全量 3D 分片约 60–80MB；生成耗时较长，建议单独同步到服务器，是否纳入 Git 视仓库体积自行决定。
-- 分类/来源科 facets 与合法 InChIKey 集合见 `data/molecules/facets.json.gz`。
-- 土壤长链烷烃池见 `data/curated/soil-alkanes.json`。
-- 数据字段说明：`data/molecules/README.md`。
+- LOTUS frozen export 260413（CC0）：约 **227,319** 条结构记录、**1,602** 个物种节点、**2,038** 个精选分子。
+- 元数据按 InChIKey 前两位分片压缩存放于 `data/molecules/`。
+- 3D 构象存放于 `data/molecules3d/`，由 LOTUS SMILES 经 RDKit ETKDG 离线生成，缺失时回退 2D。
+- 分类与来源科 facets 位于 `data/molecules/facets.json.gz`。
+- 相似分子预计算索引位于 `data/similarity/`，该目录本机生成，不进入仓库。
 
-重建元数据：
-
-```bash
-python pipeline/build-molecule-meta.py
-python pipeline/build-molecule-facets.py
-python pipeline/build-soil-alkanes.py
-# 3D 构象（可先用 --prefixes AA,AB 小范围试跑）
-python pipeline/build-molecule-3d.py --workers 12
-```
-
-依赖 Python 3.10+、RDKit。原始 LOTUS 文件不随仓库分发，脚本默认读取：
-
-```text
-19360665/260413_frozen_metadata.csv.gz
-```
-
-## 领养服务
-
-领养服务是零依赖 Node HTTP 服务：
-
-- 一个 InChIKey 只能被领养一次；
-- 同一 visitor token 可以领养多颗并改名；
-- 名字留空显示“神秘用户”；
-- 只保存 key、公开显示名、时间、visitor token 的 SHA-256；
-- 不保存 IP / UA / 邮箱；
-- 事件写入 `claims.jsonl`，已在 `.gitignore` 中忽略。
-
-接口与部署细节见 [`deploy/CLAIM.md`](deploy/CLAIM.md)。
-
-```text
-GET   /api/claim?key=<InChIKey>&visitor=<token>
-POST  /api/claim       { key, name, visitor }
-PATCH /api/claim       { key, name, visitor }
-GET   /api/claim/health
-```
+重建工具位于 `pipeline/`，需要 Python 3.10+ 与 RDKit。
 
 ## 项目结构
 
 ```text
-index.html                  页面骨架 / 加载页
-css/styles.css              全部界面样式
-src/main.js                 启动流程、数据装配、UI 挂载
-src/scene/TreeScene.js      星点树、相机、节气环、花瓣、烷烃、闲置钟表
-src/engine/                 LOTUS 元数据、facets、3D 构象、点位、领养客户端
-src/ui/                     详情卡、探索栏、底栏、搜索、引导、对比、SMILES、3D 分子
-src/data/                   节气、分类中文信息
-data/curated/               精选节点、结构云、土壤烷烃池
-data/molecules/             LOTUS 元数据分片 + facets
-data/molecules3d/           LOTUS 3D 构象分片（RDKit ETKDG）
-vendor/rdkit/               RDKit.js 与 WASM（BSD）
-deploy/                     静态站、领养服务、部署说明
-pipeline/                   数据构建脚本
-start.sh                    一键启动（站点 + 领养 + AI）
+index.html                    页面骨架、加载页与模块入口
+css/styles.css                世界树与共享界面样式
+css/agent.css                 智能体、化学工作台、谱图与主题样式
+src/main.js                   世界树启动、模式切换、主题与 UI 装配
+src/scene/TreeScene.js        WebGL 点云树、相机、节气、花瓣、钟表
+src/agent/                    智能体会话、API 客户端、对话流与工具卡片
+src/ui/                       详情卡、探索栏、搜索、底栏、3D 分子、冬季效果
+ai/agent/                     Agent HTTP、运行时、策略与系统提示
+ai/core/                      工具契约、AgentLoop、上下文、权限、插件与会话状态
+ai/data/                      LOTUS、相似度、论文、谱图与工作区数据服务
+ai/tools/                     化学、谱图、图表、文件、代码和插件工具
+vendor/                       前端离线依赖与 WASM
+data/                         LOTUS 元数据、facets 与 3D 分片
+deploy/                       静态站、领养服务与部署说明
+pipeline/                     数据构建脚本
+THIRD_PARTY_NOTICES.md        第三方版本、来源与许可证清单
 ```
 
-## 技术栈
+## 显示适配
 
-- Three.js r169：Points + 自定义 ShaderMaterial、EffectComposer / UnrealBloom、轨道相机
-- RDKit.js：SMILES 解析与 2D 结构渲染
-- 原生 ES Modules / Canvas / WebGL，无前端构建步骤
-- Node.js 零依赖 HTTP：静态站、`/api` 代理、领养服务
-- Python + RDKit：LOTUS 数据清洗与压缩分片
+- 以 **1920×1080** 为主要设计基准。
+- WebGL 场景始终按真实视口渲染，不做整页拉伸，保证文字与分子结构清晰。
+- UI 浮层使用 `min(视口宽/1920, 视口高/1080)` 做有限缩放，并限制在 `1–1.5` 倍。
+- WebGL 渲染倍率按视口面积、设备像素比和像素预算自适应，见 `src/display.js`。
+- 窄屏保留响应式布局；2560×1600 等高分辨率屏幕使用响应式尺寸，而不是把 1920×1080 整张画面强行放大。
 
-## 团队
+## 隐私与安全
 
-| 成员 | 分工 |
-| --- | --- |
-| 刘同字（队长） | 技术栈、工具调用 |
-| 刘峥 | 专业知识搜寻、权威网站查询、知识验证 |
-| 张少杰 | 项目协作与展示支持 |
+- AI Key 只保存在本机 `.env` 或 `.run/ai-config.json`。
+- `workspace/`、用户插件、会话状态、日志和上传的知识数据默认不进入 Git。
+- 文件工具和 `run_code` 以当前会话绑定的工作区为根，不允许自动越界写入仓库根目录。
+- `run_code` 与插件是本机可信代码，与普通沙箱不同；只安装来源可信的插件。
+- 领养服务不保存 IP、UA 或邮箱，只保存分子 key、公开显示名、时间和 visitor token 的哈希。
 
-- 单位：华中农业大学 · 化学学院 · 应用化学专业（本科，2024 年入学）
-- 参赛编号：2126482
-- 指导老师：刘思思
-- 作品名称：世界之树
+## 许可与致谢
 
-> 联系电话与邮箱仅用于赛事报名表，不写入公开仓库。
-
-## 参赛材料
-
-- [`docs/technical-report.pdf`](docs/technical-report.pdf)：技术文档（18 页，含架构、AI 方案、实现、测试、创新点）
-- [`docs/TECHNICAL-REPORT.md`](docs/TECHNICAL-REPORT.md)：技术文档章节索引与重新生成方式
-- [`docs/COMPETITION-CHECKLIST.md`](docs/COMPETITION-CHECKLIST.md)：代码仓库与技术文档要求逐项对照
-- [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md)：环境变量、依赖与配置优先级
-- [`docs/DEMO-SCRIPTS.md`](docs/DEMO-SCRIPTS.md)：演示视频脚本
-
-## 原创性与许可
-
-- 本项目为独立开发的 Web 应用与 AI 分析系统：界面、场景、AI 工具层、研究任务流程、RAG 管线和文档均为原创。
+- **LOTUS**：CC0，<https://lotus.naturalproducts.net/>
+- **RDKit / RDKit.js**：BSD
+- **JSME**：BSD-3-Clause
+- **Ketcher / Indigo**：Apache-2.0
+- **Three.js**：MIT
+- 其他依赖与许可证见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 与 [`NOTICE.md`](NOTICE.md)
+- 项目代码以 **MIT License** 发布，见 [`LICENSE`](LICENSE)
 - 站点徽标、加载动画和世界树造型自制或程序化生成，不包含其他学校、机构或商业品牌标识。
-- 代码以 **MIT License** 发布，见 [`LICENSE`](LICENSE)。
-- **LOTUS** 数据：CC0；请同时引用其论文与数据快照。
-- **RDKit.js / RDKit**：BSD 3-Clause，见 `vendor/rdkit/README.md`。
-- **Three.js**：MIT；**MediaPipe Tasks Vision**：Apache 2.0。
-- 第三方数据、软件与参考论文的完整声明见 [`NOTICE.md`](NOTICE.md)。
-- 本项目不提供医学、药学或用药建议。
+
+## 参赛与评测材料
+
+随发布同步的材料与评测脚本：
+
+- [`docs/TECHNICAL-REPORT.md`](docs/TECHNICAL-REPORT.md)：技术文档索引与重新生成方式（PDF 见 `docs/technical-report.pdf`）
+- [`docs/COMPETITION-CHECKLIST.md`](docs/COMPETITION-CHECKLIST.md)：提交要求逐项对照
+- [`docs/DEMO-SCRIPTS.md`](docs/DEMO-SCRIPTS.md)：演示视频脚本
+- [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md)、[`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)、[`docs/PUBLISH.md`](docs/PUBLISH.md)、[`docs/AI-ARCHITECTURE.md`](docs/AI-ARCHITECTURE.md)：环境、性能、发布与 AI 架构说明
+- 评测脚本 `scripts/agent-eval.mjs`、`scripts/rag-eval.mjs`、`scripts/citation-eval.mjs`，题集 `data/agent-eval/`、`data/kb-eval/`；`npm test` 运行 `scripts/*.test.mjs`

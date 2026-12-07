@@ -727,6 +727,37 @@ function xlsxToText(buf) {
   return out.join("\n\n");
 }
 
+function pptParagraphs(xml) {
+  const out = [];
+  for (const p of String(xml || "").matchAll(/<a:p\b[^>]*>([\s\S]*?)<\/a:p>/gi)) {
+    const line = [...p[1].matchAll(/<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/gi)]
+      .map((m) => decodeEntities(m[1]))
+      .join("")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (line) out.push(line);
+  }
+  return out;
+}
+
+function pptTableRows(tableXml) {
+  const rows = [];
+  for (const row of String(tableXml || "").matchAll(/<a:tr\b[^>]*>([\s\S]*?)<\/a:tr>/gi)) {
+    const cells = [];
+    for (const cell of row[1].matchAll(/<a:tc\b[^>]*>([\s\S]*?)<\/a:tc>/gi)) {
+      const value = pptParagraphs(cell[1]).join(" ").replace(/\s+/g, " ").trim();
+      cells.push(value);
+      const span = Number(/<a:gridSpan\b[^>]*\bspan="(\d+)"/i.exec(cell[1])?.[1] || 1);
+      for (let i = 1; i < Math.min(span, 12); i++) cells.push("");
+    }
+    if (cells.length) rows.push(cells);
+  }
+  const width = Math.max(0, ...rows.map((r) => r.length));
+  return rows
+    .map((r) => [...r, ...Array(Math.max(0, width - r.length)).fill("")].join("\t").trimEnd())
+    .filter((line) => line.trim());
+}
+
 function pptxToText(buf) {
   const zip = readZip(buf);
   const slides = [...zip.keys()]
@@ -739,12 +770,17 @@ function pptxToText(buf) {
   return slides
     .map((name, i) => {
       const xml = decodeText(zip.get(name));
-      const lines = [...xml.matchAll(/<a:t>([\s\S]*?)<\/a:t>/gi)].map((m) =>
-        decodeEntities(m[1]).trim()
-      );
-      return lines.filter(Boolean).length
-        ? `## 第 ${i + 1} 页\n${lines.filter(Boolean).join("\n")}`
-        : "";
+      const tables = [...xml.matchAll(/<a:tbl\b[^>]*>([\s\S]*?)<\/a:tbl>/gi)].map((m) => m[0]);
+      // 表格单独按行列提取，避免把所有单元格文字压成一串。
+      const bodyXml = xml.replace(/<a:tbl\b[^>]*>[\s\S]*?<\/a:tbl>/gi, "\n");
+      const chunks = [];
+      const lines = pptParagraphs(bodyXml);
+      if (lines.length) chunks.push(lines.join("\n"));
+      for (const [ti, table] of tables.entries()) {
+        const rows = pptTableRows(table);
+        if (rows.length) chunks.push(`表格 ${ti + 1}（制表符分列，空单元格保留为空白）\n${rows.join("\n")}`);
+      }
+      return chunks.length ? `## 第 ${i + 1} 页\n${chunks.join("\n\n")}` : "";
     })
     .filter(Boolean)
     .join("\n\n");

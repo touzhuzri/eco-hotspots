@@ -49,6 +49,7 @@ const BLOCKED = [
   "pipeline",
   "scratch",
   "ai", // 含 .env（API Key）与服务端源码，不能当静态文件暴露
+  "agent/legacy", // 旧版界面备份，不对外暴露
   "data/raw",
   "claims.jsonl",
 ];

@@ -1,0 +1,638 @@
+/****************************************************************************
+ * Copyright 2021 EPAM Systems
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ ***************************************************************************/
+'use strict';
+
+Object.defineProperty(exports, '__esModule', { value: true });
+
+var editorSingleton = require('../../editor/editorSingleton.js');
+var BaseRenderer = require('./BaseRenderer.js');
+var CoreAtom = require('../../../domain/entities/CoreAtom.js');
+var coordinates = require('../../editor/shared/coordinates.js');
+var editorEvents = require('../../editor/editorEvents.js');
+var ketcherProvider = require('../../ketcherProvider.js');
+var elementColor = require('../../../domain/constants/elementColor.js');
+var elements = require('../../../domain/constants/elements.js');
+var element_types = require('../../../domain/constants/element.types.js');
+require('../../../domain/constants/generics.js');
+require('../../../domain/constants/chains.js');
+require('../../../domain/constants/monomers.js');
+var constants$1 = require('../restruct/constants.js');
+var box2Abs = require('../../../domain/entities/box2Abs.js');
+var vec2 = require('../../../domain/entities/vec2.js');
+var atom = require('../../../domain/entities/atom.js');
+var generalEnumTypes = require('../restruct/generalEnumTypes.js');
+var fragment = require('../../../domain/entities/fragment.js');
+var util = require('../util.js');
+require('../../../utilities/runAsyncAction.js');
+require('../../../utilities/KetcherLogger.js');
+require('../../../utilities/keynorm.js');
+require('react-device-detect');
+require('../../../utilities/clipboardUtils.js');
+var assert = require('../../../utilities/assert.js');
+var constants = require('./constants.js');
+var isGenericAtom = require('../../../domain/helpers/isGenericAtom.js');
+require('../../../domain/helpers/attachmentPointCalculations.js');
+
+const LABEL_CLEARANCE_OFFSET = 5;
+const STEREO_CIP_GAP = 2;
+const MAX_LABEL_LENGTH = 8;
+class AtomRenderer extends BaseRenderer.BaseRenderer {
+  atom;
+  selectionElement;
+  textElement;
+  radicalElement;
+  cipLabelElement;
+  stereoLabelElement;
+  badValenceElement;
+  cipLabelElementBBox;
+  cipTextElementBBox;
+  stereoLabelElementBBox;
+  stereoTextElementBBox;
+  constructor(atom) {
+    super(atom);
+    this.atom = atom;
+    atom.setRenderer(this);
+  }
+  get scaledPosition() {
+    return coordinates.Coordinates.modelToCanvas(this.atom.position);
+  }
+  get center() {
+    return this.scaledPosition;
+  }
+  appendRootElement() {
+    const editor = editorSingleton.provideEditorInstance();
+    const {
+      hydrogenAmount
+    } = this.atom.calculateValence();
+    const atomId = this.atom.atomIdInMicroMode ?? this.atom.id;
+    const rootElement = this.canvas.insert('g', ':first-child').data([this]).attr('pointer-events', 'all').attr('data-testid', 'atom').attr('data-atomalias', this.atom.label).attr('data-atomid', this.atom.id).attr('data-atom-id', atomId).attr('data-atom-type', 'single').attr('data-atomLabel', this.atom.label ?? '').attr('data-atomCharge', this.atom.properties.charge ?? '').attr('data-atomIsotopeAtomicMass', this.atom.properties.isotope ?? '').attr('data-atomValence', this.atom.properties.explicitValence ?? '').attr('data-atomRadical', this.atom.properties.radical ?? '').attr('data-atomRingBondCount', '').attr('data-atomHCount', hydrogenAmount ?? '').attr('data-atomSubstitutionCount', '').attr('data-atomUnsaturated', '').attr('data-atomAromaticity', '').attr('data-atomImplicitHCount', '').attr('data-atomRingMembership', '').attr('data-atomRingSize', '').attr('data-atomConnectivity', '').attr('data-atomChirality', '').attr('data-atomInversion', '').attr('data-atomExactChange', '').attr('data-atomCustomQuery', '').attr('transform', `translate(${this.scaledPosition.x}, ${this.scaledPosition.y})`);
+    rootElement?.on('mouseover', event => {
+      editorEvents.editorEvents.mouseOverDrawingEntity.dispatch(event);
+      this.showHover();
+    }).on('mouseleave', event => {
+      editorEvents.editorEvents.mouseLeaveDrawingEntity.dispatch(event);
+      this.hideHover();
+    }).on('mouseup', event => {
+      editor.events.mouseUpAtom.dispatch(event);
+    });
+    return rootElement;
+  }
+  appendBody() {
+    return this.rootElement?.append('circle').data([this]).attr('r', 0).attr('cx', 0).attr('cy', 0);
+  }
+  appendSelectionContour() {
+    if ((this.labelLength < 2 || !this.isLabelVisible) && !this.atom.hasCharge) {
+      const macroModeScale = this.editorSettings.macroModeScale;
+      const selectionRadius = Math.ceil(1.9 * (macroModeScale / 6));
+      return this.rootElement?.insert('circle', ':first-child').attr('r', selectionRadius).attr('cx', 0).attr('cy', 0);
+    } else {
+      const labelBbox = this.textElement?.node()?.getBBox();
+      const labelX = labelBbox?.x ?? 0;
+      const labelWidth = labelBbox?.width ?? 8;
+      const labelHeight = labelBbox?.height ?? 8;
+      const HOVER_PADDING = 4;
+      const HOVER_RECTANGLE_RADIUS = 10;
+      return this.rootElement?.insert('rect', ':first-child').attr('x', labelX - HOVER_PADDING).attr('y', -(labelHeight / 2 + HOVER_PADDING)).attr('width', labelWidth + HOVER_PADDING * 2).attr('height', labelHeight + HOVER_PADDING * 2).attr('rx', HOVER_RECTANGLE_RADIUS).attr('ry', HOVER_RECTANGLE_RADIUS);
+    }
+  }
+  getHoverContour() {
+    if ((this.labelLength < 2 || !this.isLabelVisible) && !this.atom.hasCharge) {
+      const macroModeScale = this.editorSettings.macroModeScale;
+      return {
+        type: 'circle',
+        center: this.center,
+        radius: Math.ceil(1.9 * (macroModeScale / 6))
+      };
+    }
+    const labelBbox = this.textElement?.node()?.getBBox();
+    const labelX = labelBbox?.x ?? 0;
+    const labelWidth = labelBbox?.width ?? 8;
+    const labelHeight = labelBbox?.height ?? 8;
+    const HOVER_PADDING = 4;
+    const HOVER_RECTANGLE_RADIUS = 10;
+    return {
+      type: 'rect',
+      x: this.center.x + labelX - HOVER_PADDING,
+      y: this.center.y - (labelHeight / 2 + HOVER_PADDING),
+      width: labelWidth + HOVER_PADDING * 2,
+      height: labelHeight + HOVER_PADDING * 2,
+      radius: HOVER_RECTANGLE_RADIUS
+    };
+  }
+  updateSelectionContour() {
+    if (!this.rootElement || !this.textElement) return;
+    const labelBbox = this.textElement.node()?.getBBox();
+    if (!labelBbox) return;
+    const labelX = labelBbox.x || 0;
+    const labelWidth = labelBbox.width || 8;
+    const labelHeight = labelBbox.height || 8;
+    const HOVER_PADDING = 4;
+    const rect = this.rootElement.select('rect');
+    if (rect?.node()) {
+      rect.attr('x', labelX - HOVER_PADDING).attr('y', -(labelHeight / 2 + HOVER_PADDING)).attr('width', labelWidth + HOVER_PADDING * 2).attr('height', labelHeight + HOVER_PADDING * 2);
+    }
+  }
+  appendHover() {
+    if (this.hoverElement) {
+      return this.hoverElement;
+    }
+    return this.appendSelectionContour()?.attr('stroke', '#0097a8').attr('stroke-width', '1.2').attr('fill', 'none').attr('opacity', '0').attr('class', 'dynamic-element');
+  }
+  redrawHover() {
+    if (this.drawingEntity.hovered) {
+      const hoverElement = this.appendHover();
+      if (hoverElement) {
+        this.hoverElement = hoverElement;
+      }
+      if (this.atom.selected) {
+        this.selectionElement?.attr('fill', constants.SELECTION_HOVERED_COLOR);
+      }
+      this.showHover();
+    } else {
+      this.hideHover();
+      if (this.atom.selected) {
+        this.selectionElement?.attr('fill', constants.SELECTION_COLOR);
+      }
+    }
+  }
+  showHover() {
+    this.hoverElement?.attr('opacity', '1');
+  }
+  hideHover() {
+    this.hoverElement?.attr('opacity', '0');
+  }
+  get shouldHydrogenBeOnLeft() {
+    const viewModel = editorSingleton.provideEditorInstance().viewModel;
+    const atomHaldEdges = viewModel.atomsToHalfEdges.get(this.atom);
+    if (!atomHaldEdges?.length) {
+      if (this.atom.label === element_types.AtomLabel.D || this.atom.label === element_types.AtomLabel.T) {
+        return false;
+      } else {
+        const element = elements.Elements.get(this.atom.label);
+        return !element || Boolean(element.leftH);
+      }
+    }
+    if (atomHaldEdges?.length === 1) {
+      const firstHalfEdge = atomHaldEdges[0];
+      return firstHalfEdge.direction.x > 0;
+    }
+    return false;
+  }
+  get labelText() {
+    if (this.atom.properties.atomList) {
+      return this.atom.properties.atomList.label();
+    }
+    return this.atom.properties.alias ?? this.atom.label;
+  }
+  get isGenericLabel() {
+    return isGenericAtom.isGenericAtom(this.atom.label);
+  }
+  get isHydrogenLabel() {
+    return this.atom.label === element_types.AtomLabel.H;
+  }
+  get displayLabelText() {
+    const text = this.labelText;
+    if (text.length > MAX_LABEL_LENGTH) {
+      return `${text.substring(0, MAX_LABEL_LENGTH)}...`;
+    }
+    return text;
+  }
+  get labelTooltipText() {
+    const text = this.labelText;
+    return text.length > MAX_LABEL_LENGTH ? text : null;
+  }
+  get isAtomTerminal() {
+    const editor = editorSingleton.provideEditorInstance();
+    const viewModel = editor.viewModel;
+    const atomNeighborsHalfEdges = viewModel.atomsToHalfEdges.get(this.atom);
+    return !atomNeighborsHalfEdges?.length || atomNeighborsHalfEdges.length === 1;
+  }
+  get isLabelVisible() {
+    const editor = editorSingleton.provideEditorInstance();
+    const viewModel = editor.viewModel;
+    const atomNeighborsHalfEdges = viewModel.atomsToHalfEdges.get(this.atom);
+    const isCarbon = this.atom.label === element_types.AtomLabel.C;
+    const visibleTerminal = true;
+    const isAtomTerminal = this.isAtomTerminal;
+    const isAtomInMiddleOfChain = (atomNeighborsHalfEdges?.length ?? 0) >= 2;
+    const hasCharge = this.atom.hasCharge;
+    const hasRadical = this.atom.hasRadical;
+    const hasAlias = this.atom.hasAlias;
+    const hasExplicitValence = this.atom.hasExplicitValence;
+    const hasExplicitIsotope = this.atom.hasExplicitIsotope;
+    if (isCarbon && !isAtomTerminal && !hasCharge && !hasRadical && !hasAlias && !hasExplicitValence && !hasExplicitIsotope) {
+      if (atomNeighborsHalfEdges?.length === 2) {
+        const [hb1, hb2] = atomNeighborsHalfEdges;
+        if (Math.abs(vec2.Vec2.cross(hb1.direction, hb2.direction)) < 0.2) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (isAtomTerminal && visibleTerminal || isAtomInMiddleOfChain) {
+      return true;
+    }
+    return false;
+  }
+  get labelLength() {
+    let {
+      hydrogenAmount
+    } = this.atom.calculateValence();
+    if (this.displayLabelText.length > 1) {
+      return this.displayLabelText.length;
+    }
+    if (!this.shouldDisplayHydrogen) {
+      hydrogenAmount = 0;
+    }
+    if (hydrogenAmount === 0) {
+      return 1;
+    }
+    return hydrogenAmount === 1 ? 2 : 3;
+  }
+  get labelColor() {
+    return this.atom.properties.alias ? 'black' : elementColor.ElementColor[this.atom.label];
+  }
+  get labelBBoxes() {
+    if (!this.textElement) {
+      return [];
+    }
+    const labelBboxes = [];
+    const radicalElementBbox = this.radicalElement?.node()?.getBBox();
+    this.textElement.selectAll('tspan').each(function (_atomRenderer, tspanIndex, tspans) {
+      labelBboxes.push(tspans[tspanIndex].getBBox());
+    });
+    if (radicalElementBbox) {
+      labelBboxes.push(radicalElementBbox);
+    }
+    return labelBboxes;
+  }
+  get labelBoundingBox() {
+    return this.textElement?.node()?.getBBox();
+  }
+  get shouldDisplayHydrogen() {
+    return this.atom.label !== element_types.AtomLabel.C || this.isAtomTerminal;
+  }
+  appendLabel() {
+    if (!this.isLabelVisible) {
+      return;
+    }
+    let {
+      hydrogenAmount
+    } = this.atom.calculateValence();
+    const shouldHydrogenBeOnLeft = this.shouldHydrogenBeOnLeft;
+    if (!this.shouldDisplayHydrogen) {
+      hydrogenAmount = 0;
+    }
+    const isHydrogenLabel = this.isHydrogenLabel;
+    if (isHydrogenLabel && hydrogenAmount > 0) {
+      hydrogenAmount += 1;
+    }
+    const textElement = this.rootElement?.append('text').attr('y', 5).attr('fill', this.labelColor).attr('style', `user-select: none; font-family: Arial; letter-spacing: 1.2px;${this.isGenericLabel ? ' font-style: italic;' : ''}`).attr('font-size', '13px').attr('pointer-events', 'none');
+    if (!shouldHydrogenBeOnLeft) {
+      textElement?.append('tspan').attr('dy', this.atom.hasExplicitIsotope ? 4 : 0).text(this.displayLabelText);
+    }
+    if (!this.atom.hasAlias && hydrogenAmount > 0 && !isHydrogenLabel) {
+      textElement?.append('tspan').attr('dy', this.atom.hasExplicitIsotope && shouldHydrogenBeOnLeft ? 4 : 0).text('H');
+      if (hydrogenAmount > 1) {
+        textElement?.append('tspan').text(hydrogenAmount).attr('dy', 3);
+      }
+    } else if (isHydrogenLabel && hydrogenAmount > 0) {
+      textElement?.append('tspan').text(hydrogenAmount).attr('dy', 3);
+    }
+    if (shouldHydrogenBeOnLeft) {
+      textElement?.append('tspan').text(this.displayLabelText).attr('dy', hydrogenAmount > 1 ? -3 : 0);
+    }
+    let hydrogenLabelAnchor = 'middle';
+    if (shouldHydrogenBeOnLeft) {
+      hydrogenLabelAnchor = 'end';
+    } else if (hydrogenAmount > 0) {
+      hydrogenLabelAnchor = 'start';
+    }
+    let hydrogenLabelXOffset = 0;
+    if (shouldHydrogenBeOnLeft) {
+      hydrogenLabelXOffset = 5;
+    } else if (hydrogenAmount > 0) {
+      hydrogenLabelXOffset = -5;
+    }
+    textElement?.attr('text-anchor', hydrogenLabelAnchor).attr('x', hydrogenLabelXOffset);
+    return textElement;
+  }
+  removeLabel() {
+    if (!this.textElement) return;
+    this.textElement.remove();
+    this.textElement = undefined;
+  }
+  redrawLabel() {
+    this.removeLabel();
+    this.textElement = this.appendLabel();
+    this.radicalElement?.remove();
+    this.radicalElement = undefined;
+    this.hoverElement?.remove();
+    this.hoverElement = undefined;
+    this.cipLabelElement?.remove();
+    this.cipLabelElement = undefined;
+    this.stereoLabelElement?.remove();
+    this.stereoLabelElement = undefined;
+    this.stereoLabelElementBBox = undefined;
+    this.stereoTextElementBBox = undefined;
+    this.badValenceElement?.remove();
+    this.badValenceElement = undefined;
+    this.updateSelectionContour();
+    this.hoverElement = this.appendHover();
+    this.appendAtomProperties();
+    this.appendBadValenceWarning();
+  }
+  appendSelection() {
+    if (!this.selectionElement) {
+      this.selectionElement = this.appendSelectionContour()?.attr('fill', constants.SELECTION_COLOR).attr('class', 'dynamic-element');
+    }
+    this.cipLabelElement?.select('rect')?.attr('fill', constants.SELECTION_COLOR);
+  }
+  removeSelection() {
+    this.selectionElement?.remove();
+    this.selectionElement = undefined;
+    this.cipLabelElement?.select('rect')?.attr('fill', '#F5F5F5');
+  }
+  drawSelection() {
+    if (!this.rootElement) {
+      return;
+    }
+    if (this.atom.selected) {
+      this.appendSelection();
+    } else {
+      this.removeSelection();
+    }
+  }
+  moveSelection() {
+    if (!this.rootElement) {
+      return;
+    }
+    this.drawSelection();
+    this.move();
+  }
+  appendCharge() {
+    if (this.atom.hasCharge) {
+      const charge = this.atom.properties.charge;
+      this.textElement?.append('tspan').text((Math.abs(charge) > 1 ? Math.abs(charge) : '') + (charge > 0 ? '+' : '–')).attr('fill', this.labelColor).attr('dy', -4);
+    }
+  }
+  appendRadical() {
+    if (!this.atom.hasRadical) {
+      return;
+    }
+    const radical = this.atom.properties.radical;
+    this.radicalElement = this.rootElement?.append('g');
+    switch (radical) {
+      case CoreAtom.AtomRadical.Single:
+        this.radicalElement?.append('circle').attr('cx', 3).attr('cy', -10).attr('r', 2).attr('fill', this.labelColor);
+        this.radicalElement?.append('circle').attr('cx', -3).attr('cy', -10).attr('r', 2).attr('fill', this.labelColor);
+        break;
+      case CoreAtom.AtomRadical.Doublet:
+        this.radicalElement?.append('circle').attr('cx', 0).attr('cy', -10).attr('r', 2).attr('fill', this.labelColor);
+        break;
+      case CoreAtom.AtomRadical.Triplet:
+        this.radicalElement?.append('path').attr('d', `M 0 -5 L 2 -10 L 4 -5 M -6 -5 L -4 -10 L -2 -5`).attr('fill', 'none').attr('stroke', this.labelColor).attr('stroke-width', 1.4);
+        break;
+    }
+  }
+  appendExplicitValence() {
+    if (this.atom.hasExplicitValence) {
+      const explicitValence = this.atom.properties.explicitValence;
+      this.textElement?.append('tspan').text(`(${constants$1.VALENCE_MAP[explicitValence]})`).attr('fill', this.labelColor).attr('letter-spacing', 0.2).attr('dy', -4);
+    }
+  }
+  appendExplicitIsotope() {
+    if (this.atom.hasExplicitIsotope) {
+      const explicitIsotope = this.atom.properties.isotope;
+      this.textElement
+?.insert('tspan', ':first-child').text(explicitIsotope).attr('fill', this.labelColor).attr('letter-spacing', 0.2).attr('dy', -4);
+    }
+  }
+  appendAtomProperties() {
+    this.appendExplicitIsotope();
+    this.appendCharge();
+    this.appendRadical();
+    this.appendExplicitValence();
+  }
+  appendBadValenceWarning() {
+    if (!this.atom.hasBadValence || !this.isLabelVisible) {
+      return;
+    }
+    const labelBbox = this.textElement?.node()?.getBBox();
+    if (!labelBbox) {
+      return;
+    }
+    const lineY = labelBbox.height / 2 + constants.BAD_VALENCE_LINE_OFFSET;
+    const lineStartX = labelBbox.x;
+    const lineEndX = labelBbox.x + labelBbox.width;
+    this.badValenceElement = this.rootElement?.append('line').attr('x1', lineStartX).attr('y1', lineY).attr('x2', lineEndX).attr('y2', lineY).attr('stroke', constants.BAD_VALENCE_WARNING_COLOR).attr('stroke-width', 1).attr('pointer-events', 'none');
+  }
+  show() {
+    this.rootElement = this.appendRootElement();
+    this.bodyElement = this.appendBody();
+    this.textElement = this.appendLabel();
+    this.appendAtomProperties();
+    this.appendBadValenceWarning();
+    this.appendStereoLabel();
+    this.appendCIPLabel();
+    this.hoverElement = this.appendHover();
+    this.drawSelection();
+  }
+  appendCIPLabel() {
+    const cipValue = this.atom.properties.cip;
+    if (!cipValue) {
+      return;
+    }
+    this.cipLabelElement = this.canvas?.append('g')?.attr('id', `cip-atom-${this.atom.id}`);
+    const cipTextElement = this.cipLabelElement?.append('text').text(`(${cipValue})`).attr('font-family', 'Arial').attr('font-size', '10px').attr('pointer-events', 'none');
+    this.cipTextElementBBox = cipTextElement?.node()?.getBBox();
+    assert.assert(this.cipTextElementBBox);
+    const {
+      x,
+      y,
+      width,
+      height
+    } = this.cipTextElementBBox;
+    this.cipLabelElement?.insert('rect', 'text').attr('x', x - 1).attr('y', y - 1).attr('width', width + 2).attr('height', height + 2).attr('rx', 3).attr('ry', 3).attr('fill', '#f5f5f5');
+    this.cipLabelElementBBox = this.cipLabelElement?.node()?.getBBox();
+    this.positionCIPLabel();
+  }
+  positionCIPLabel() {
+    if (!this.cipTextElementBBox || !this.cipLabelElementBBox) {
+      return;
+    }
+    const direction = this.bisectLargestSector();
+    let projectedDistance = this.getProjectedLabelDistance(this.cipTextElementBBox.width, this.cipTextElementBBox.height, direction);
+    if (this.stereoTextElementBBox) {
+      const stereoProjectedDistance = this.getProjectedLabelDistance(this.stereoTextElementBBox.width, this.stereoTextElementBBox.height, direction);
+      const stereoProjectionRadius = this.getLabelProjectionRadius(this.stereoTextElementBBox.width, this.stereoTextElementBBox.height, direction);
+      const cipProjectionRadius = this.getLabelProjectionRadius(this.cipTextElementBBox.width, this.cipTextElementBBox.height, direction);
+      projectedDistance = Math.max(projectedDistance, stereoProjectedDistance + stereoProjectionRadius + cipProjectionRadius + STEREO_CIP_GAP);
+    }
+    const shiftVector = direction.scaled(projectedDistance);
+    const cipPosition = this.scaledPosition.add(new vec2.Vec2(shiftVector.x - (this.cipLabelElementBBox.x + this.cipLabelElementBBox.width / 2), shiftVector.y - (this.cipLabelElementBBox.y + this.cipLabelElementBBox.height / 2)));
+    this.cipLabelElement?.attr('transform', `translate(${cipPosition.x}, ${cipPosition.y})`);
+  }
+  bisectLargestSector() {
+    const {
+      neighborAngle,
+      largestAngle
+    } = editorSingleton.provideEditorInstance().viewModel.getLargestSectorFromAtomNeighbours(this.atom);
+    const bisectAngle = neighborAngle + largestAngle / 2;
+    return new vec2.Vec2(Math.cos(bisectAngle), Math.sin(bisectAngle));
+  }
+  getStereoLabelColor() {
+    const stereoLabel = this.atom.properties.stereoLabel;
+    if (!stereoLabel) {
+      return '#000';
+    }
+    const stereoLabelType = stereoLabel.match(/\D+/g)?.[0];
+    switch (stereoLabelType) {
+      case atom.StereoLabel.And:
+        return '#0000cd';
+      case atom.StereoLabel.Or:
+        return '#228b22';
+      case atom.StereoLabel.Abs:
+        return '#ff0000';
+      default:
+        return '#000';
+    }
+  }
+  shouldDisplayStereoLabel() {
+    const stereoLabel = this.atom.properties.stereoLabel;
+    if (!stereoLabel) {
+      return false;
+    }
+    const editor = editorSingleton.provideEditorInstance();
+    const settings = ketcherProvider.ketcherProvider.getKetcher(editor.ketcherId).settingsService?.getSettings();
+    const labelStyle = getStereoLabelStyleType(settings?.stereoLabelStyle);
+    const ignoreChiralFlag = settings?.ignoreChiralFlag ?? false;
+    const enhancedStereoFlag = this.getEnhancedStereoFlag();
+    return shouldDisplayStereoLabel(stereoLabel, labelStyle, ignoreChiralFlag, enhancedStereoFlag);
+  }
+  getEnhancedStereoFlag() {
+    const struct = this.atom.monomer.monomerItem.struct;
+    const structAtom = struct.atoms.get(this.atom.atomIdInMicroMode);
+    return struct.frags.get(Number(structAtom?.fragment))?.enhancedStereoFlag;
+  }
+  appendStereoLabel() {
+    const stereoLabel = this.atom.properties.stereoLabel;
+    if (!stereoLabel || !this.shouldDisplayStereoLabel()) {
+      return;
+    }
+    this.stereoLabelElement = this.canvas?.append('g')?.attr('id', `stereo-atom-${this.atom.id}`);
+    const stereoTextElement = this.stereoLabelElement?.append('text').text(stereoLabel).attr('font-family', 'Arial').attr('font-size', '13px').attr('fill', this.getStereoLabelColor()).attr('pointer-events', 'none');
+    this.stereoTextElementBBox = stereoTextElement?.node()?.getBBox();
+    if (!this.stereoTextElementBBox) {
+      return;
+    }
+    this.stereoLabelElementBBox = this.stereoLabelElement?.node()?.getBBox();
+    this.positionStereoLabel();
+  }
+  positionStereoLabel() {
+    if (!this.stereoTextElementBBox || !this.stereoLabelElementBBox) {
+      return;
+    }
+    const direction = this.bisectLargestSector();
+    const projectedDistance = this.getProjectedLabelDistance(this.stereoTextElementBBox.width, this.stereoTextElementBBox.height, direction);
+    const shiftVector = direction.scaled(projectedDistance);
+    const stereoPosition = this.scaledPosition.add(new vec2.Vec2(shiftVector.x - (this.stereoLabelElementBBox.x + this.stereoLabelElementBBox.width / 2), shiftVector.y - (this.stereoLabelElementBBox.y + this.stereoLabelElementBBox.height / 2)));
+    this.stereoLabelElement?.attr('transform', `translate(${stereoPosition.x}, ${stereoPosition.y})`);
+  }
+  getProjectedLabelDistance(width, height, direction) {
+    const baseDistance = 3;
+    let forwardShift = 0;
+    this.labelBBoxes.forEach(labelSymbolBBox => {
+      const absoluteBox = new box2Abs.Box2Abs(labelSymbolBBox.x, labelSymbolBBox.y, labelSymbolBBox.x + labelSymbolBBox.width, labelSymbolBBox.y + labelSymbolBBox.height).translate(this.scaledPosition);
+      forwardShift = Math.max(forwardShift, util["default"].shiftRayBox(this.scaledPosition, direction, absoluteBox));
+    });
+    const stereoLabelBox = {
+      x: this.scaledPosition.x - width / 2,
+      y: this.scaledPosition.y - height / 2,
+      width,
+      height
+    };
+    const backwardShift = util["default"].shiftRayBox(this.scaledPosition, direction.negated(), box2Abs.Box2Abs.fromRelBox(stereoLabelBox));
+    return LABEL_CLEARANCE_OFFSET + baseDistance + forwardShift + backwardShift;
+  }
+  getLabelProjectionRadius(width, height, direction) {
+    return Math.abs(direction.x) * (width / 2) + Math.abs(direction.y) * (height / 2);
+  }
+  move() {
+    this.rootElement?.attr('transform', `translate(${this.scaledPosition.x}, ${this.scaledPosition.y})`);
+    this.positionCIPLabel();
+    this.positionStereoLabel();
+  }
+  remove() {
+    this.removeSelection();
+    this.cipLabelElement?.remove();
+    this.stereoLabelElement?.remove();
+    this.hoverElement = undefined;
+    super.remove();
+  }
+  setVisibility(isVisible) {
+    super.setVisibility(isVisible);
+    const display = isVisible ? '' : 'none';
+    this.rootElement?.style('display', display);
+    this.selectionElement?.style('display', display);
+    this.cipLabelElement?.style('display', display);
+    this.stereoLabelElement?.style('display', display);
+  }
+  appendHoverAreaElement() {
+  }
+  removeHover() {
+    this.hoverElement?.remove();
+    this.hoverElement = undefined;
+  }
+}
+function getStereoLabelStyleType(stereoLabelStyle) {
+  switch (stereoLabelStyle) {
+    case 'IUPAC':
+      return generalEnumTypes.StereoLabelStyleType.IUPAC;
+    case 'classic':
+      return generalEnumTypes.StereoLabelStyleType.Classic;
+    case 'On-Atoms':
+      return generalEnumTypes.StereoLabelStyleType.On;
+    case 'off':
+      return generalEnumTypes.StereoLabelStyleType.Off;
+    default:
+      return undefined;
+  }
+}
+function shouldDisplayStereoLabel(stereoLabel, labelStyle, ignoreChiralFlag, flag) {
+  const stereoLabelType = stereoLabel.match(/\D+/g)?.[0];
+  if (ignoreChiralFlag && stereoLabelType === atom.StereoLabel.Abs) {
+    return false;
+  }
+  if (ignoreChiralFlag && stereoLabelType !== atom.StereoLabel.Abs) {
+    return true;
+  }
+  switch (labelStyle) {
+    case generalEnumTypes.StereoLabelStyleType.Off:
+      return false;
+    case generalEnumTypes.StereoLabelStyleType.On:
+      return true;
+    case generalEnumTypes.StereoLabelStyleType.Classic:
+      return flag === fragment.StereoFlag.Mixed || stereoLabelType === atom.StereoLabel.Or;
+    case generalEnumTypes.StereoLabelStyleType.IUPAC:
+      return flag === fragment.StereoFlag.Mixed && stereoLabelType !== atom.StereoLabel.Abs;
+    default:
+      return true;
+  }
+}
+
+exports.AtomRenderer = AtomRenderer;
+//# sourceMappingURL=AtomRenderer.js.map

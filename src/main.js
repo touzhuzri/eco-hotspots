@@ -1,8 +1,8 @@
 import { loadData } from "./data/load.js";
-import { stats, meta } from "./engine/engineApi.js";
-import { getState, setLoaded, subscribe } from "./state/store.js";
+import { stats, meta, listMoleculePoints } from "./engine/engineApi.js";
+import { getState, setLoaded, setSelected, setLayer, subscribe } from "./state/store.js";
 import { applyHash, bindHashChange, syncHash } from "./state/permalink.js";
-import { mountTreeScene } from "./scene/TreeScene.js";
+import { mountTreeScene } from "./scene/TreeScene.js?v=20261305";
 import { mountFilters } from "./ui/Filters.js";
 import { mountDetailPanel } from "./ui/DetailPanel.js";
 import { mountBootFlora } from "./ui/bootFlora.js";
@@ -10,28 +10,31 @@ import { mountExploreRail } from "./ui/ExploreRail.js";
 import { mountBottomDock } from "./ui/BottomDock.js";
 import { mountIdleIntro } from "./ui/IdleIntro.js";
 import { mountHandGestures } from "./ui/HandGestures.js";
-import { mountAiDock } from "./ui/AiDock.js";
-import { mountAiSettings } from "./ui/AiSettings.js";
-import { openTour, openAbout } from "./ui/HelpOverlay.js";
+import { mountAgent } from "./agent/mountAgent.js?v=20261305";
+import { captureRect, animateExpand, animateCollapse } from "./ui/morph.js?v=20261305";
+import { mountWinterSnow } from "./ui/WinterSnow.js?v=20261305";
 import { getUiScale } from "./display.js";
+import {
+  openTour,
+  openAbout,
+  maybeShowTour,
+} from "./ui/HelpOverlay.js";
 
 /**
- * 大屏 UI 按 1920×1080 设计框缩放；
- * 2K/4K 不再无上限放大，具体上下限见 display.js。
- * 小屏继续走原有响应式断点，不叠加 zoom。
+ * 大屏 UI 沿用 1920×1080 设计基准做局部缩放；
+ * WebGL 场景与工作台继续铺满视口，避免整页缩放造成模糊。
+ * 小屏保持原有响应式断点，不叠加 zoom。
  */
 function syncUiScale() {
   const mobile = window.matchMedia(
     "(max-width: 900px), (max-height: 520px)"
   ).matches;
   const scale = mobile ? 1 : getUiScale();
-  document.documentElement.style.setProperty(
-    "--ui-scale",
-    scale.toFixed(3)
-  );
+  document.documentElement.style.setProperty("--ui-scale", scale.toFixed(3));
 }
 syncUiScale();
-window.addEventListener("resize", syncUiScale);
+window.addEventListener("resize", syncUiScale, { passive: true });
+window.visualViewport?.addEventListener("resize", syncUiScale, { passive: true });
 
 /** 竖屏手机提示横屏；尽量在首次手势后尝试锁定横屏 */
 function setupOrientationGate() {
@@ -217,7 +220,9 @@ async function boot() {
   // 让一帧绘制进度条，再同步建场景（22 万点）
   await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30)));
   const scene = mountTreeScene(sceneEl);
-  mountAiSettings(document.getElementById("ecoSetPanel"));
+  const worldSearchSlot = document.getElementById("worldSearchSlot");
+  const ecoSearch = document.getElementById("ecoSearch");
+  if (worldSearchSlot && ecoSearch) worldSearchSlot.appendChild(ecoSearch);
   setBoot("正在点亮产物星…", 0.9);
   const filters = mountFilters(filtersEl);
   const detail = mountDetailPanel(detailEl);
@@ -245,7 +250,247 @@ async function boot() {
     });
   }
   mountIdleIntro(document.getElementById("idleIntro"));
-  mountAiDock(document.getElementById("aiDock"), { scene });
+
+  // ── 世界树 / 智能体模式切换 ──────────────────────────────
+  // 树界面不再承载任何 AI 内容；智能体工作台懒加载，场景动作建议由这里应用。
+  const agentViewEl = document.getElementById("agentView");
+  const agentAppEl = document.getElementById("agentApp");
+  const modeToggleEl = document.getElementById("modeToggle");
+  const worldModeSlot = document.getElementById("worldModeSlot");
+  const seasonSettingEl = document.getElementById("ssSeasonTheme");
+  const winterSnow = mountWinterSnow(document.getElementById("snowOverlay"));
+  const agentFireworks = mountWinterSnow(document.getElementById("agentFireworks"));
+  const AGENT_THEME_KEYS = new Set(["hud", "paper", "sage", "ink", "winter", "newyear"]);
+  let currentAgentTheme = localStorage.getItem("eco.agent.theme.v1") || "hud";
+  let previousAgentTheme = localStorage.getItem("eco.agent.theme.pre-winter") || "hud";
+  let sceneSeason = null;
+  let agentApi = null;
+  let mode = "tree";
+
+  function dockModeSwitch(docked) {
+    if (!modeToggleEl) return;
+    const agentModeSlot = document.getElementById("agentModeSlot");
+    const target = docked && worldModeSlot
+      ? worldModeSlot
+      : (agentModeSlot || document.body);
+    if (modeToggleEl.parentElement !== target) target.appendChild(modeToggleEl);
+    modeToggleEl.classList.toggle("is-docked", target === worldModeSlot || target === agentModeSlot);
+  }
+
+  let modeSeq = 0;
+  function syncSeasonalCanvases() {
+    const spring = currentAgentTheme === "hud";
+    const winter = currentAgentTheme === "winter";
+    const newyear = currentAgentTheme === "newyear";
+    const seasonal = spring || winter || newyear;
+    const overlayMode = spring ? "spring" : newyear ? "newyear" : "winter";
+    winterSnow.setMode(overlayMode);
+    agentFireworks.setMode(overlayMode);
+    winterSnow.setEnabled(seasonal && mode !== "agent");
+    agentFireworks.setEnabled(seasonal && mode === "agent");
+  }
+
+  function applyGlobalTheme(theme, { persist = true, syncAgent = true } = {}) {
+    const next = AGENT_THEME_KEYS.has(theme) ? theme : "hud";
+    currentAgentTheme = next;
+    const spring = next === "hud";
+    const winter = next === "winter";
+    const newyear = next === "newyear";
+    const season = winter ? "winter" : newyear ? "newyear" : spring ? "spring" : "none";
+    document.body.classList.toggle("season-spring", spring);
+    document.body.classList.toggle("season-winter", winter);
+    document.body.classList.toggle("season-newyear", newyear);
+    document.body.dataset.agentTheme = next;
+    if (seasonSettingEl) seasonSettingEl.value = spring ? "none" : season;
+    if (persist) {
+      try {
+        localStorage.setItem("eco.agent.theme.v1", next);
+        if (!winter && !newyear) {
+          previousAgentTheme = next;
+          localStorage.setItem("eco.agent.theme.pre-winter", next);
+        }
+      } catch (_) {}
+    }
+    if (sceneSeason !== season || season === "none") {
+      if (newyear) {
+        scene.setWinter?.(false);
+        scene.setNewYear?.(true);
+      } else if (winter) {
+        scene.setNewYear?.(false);
+        scene.setWinter?.(true);
+      } else {
+        scene.setWinter?.(false);
+        scene.setNewYear?.(false);
+      }
+      sceneSeason = season;
+    }
+    syncSeasonalCanvases();
+
+    if (syncAgent) {
+      window.dispatchEvent(new CustomEvent("eco:agent-theme-change", { detail: { theme: next } }));
+    }
+  }
+
+  function resolveMoleculeTarget(t) {
+    if (!t) return null;
+    const pts = listMoleculePoints();
+    const exact = pts.find(
+      (p) => p.id === t || p.inchikey === t || p.nameZh === t
+    );
+    if (exact) return exact;
+    const low = t.toLowerCase();
+    return (
+      pts.find((p) => p.inchikey && p.inchikey.toLowerCase() === low) ||
+      pts.find((p) => p.nameZh && p.nameZh.includes(t)) ||
+      null
+    );
+  }
+
+  function applySceneAction({ action, target } = {}) {
+    const t = String(target || "").trim();
+    const isLayerWord =
+      /根际|冠层|树干|土壤|天空/.test(t) || /^overview$/i.test(t);
+    const point = isLayerWord ? null : resolveMoleculeTarget(t);
+    if (action === "reset") {
+      setLayer(null);
+      scene.focusView?.("overview");
+    } else if (point) {
+      setSelected(point.id);
+    } else if (/根际/.test(t)) {
+      setLayer("rhizosphere");
+      scene.focusView?.("roots");
+    } else if (/冠层/.test(t)) {
+      setLayer("canopy");
+      scene.focusView?.("crown");
+    } else if (/树干/.test(t)) {
+      setLayer("trunk");
+    } else if (/土壤/.test(t)) {
+      setLayer("soil");
+    } else if (/天空/.test(t)) {
+      setLayer("sky");
+    }
+  }
+
+  let fadeTimer = null;
+
+  function ensureAgent() {
+    if (!agentApi && agentAppEl) {
+      agentApi = mountAgent(agentAppEl, {
+        scene,
+        onThemeChange: (theme) => applyGlobalTheme(theme),
+        onExitToTree: (sourceEl) => setMode("tree", { sourceEl }),
+        onApplyScene: (a) => {
+          applySceneAction(a);
+          setMode("tree");
+        },
+      });
+    }
+    return agentApi;
+  }
+
+  function setMode(next, opts = {}) {
+    const motionToken = ++modeSeq;
+    mode = next === "agent" ? "agent" : "tree";
+    const isAgent = mode === "agent";
+    modeToggleEl
+      ?.querySelectorAll("[data-mode-opt]")
+      .forEach((o) => o.classList.toggle("is-active", o.dataset.modeOpt === mode));
+    if (fadeTimer) {
+      clearTimeout(fadeTimer);
+      fadeTimer = null;
+    }
+    document.body.classList.remove("mode-fading", "mode-to-agent", "mode-to-tree");
+    agentViewEl?.classList.remove("is-fading-in", "is-fading-out");
+
+    const finish = () => {
+      if (motionToken !== modeSeq) return;
+      if (isAgent) dockModeSwitch(false);
+      document.body.classList.toggle("mode-agent", isAgent);
+      if (!isAgent) dockModeSwitch(true);
+      syncSeasonalCanvases();
+      if (agentViewEl) agentViewEl.hidden = !isAgent;
+      scene.setSuspended?.(isAgent);
+      if (isAgent) {
+        ensureAgent()?.focus?.();
+        agentApi?.refreshHealth?.();
+      } else {
+        scene.render?.();
+      }
+      // 模式写入 hash（#mode=agent），不影响既有 #n= / #k= 永久链接
+      try {
+        const params = new URLSearchParams(location.hash.replace(/^#/, ""));
+        if (isAgent) params.set("mode", "agent");
+        else params.delete("mode");
+        const s = params.toString();
+        history.replaceState(null, "", s ? `#${s}` : location.pathname + location.search);
+      } catch (_) {}
+    };
+
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const alreadyThere =
+      document.body.classList.contains("mode-agent") === isAgent &&
+      (agentViewEl ? agentViewEl.hidden === !isAgent : true);
+    if (opts.animate === false || reduceMotion || alreadyThere) {
+      if (isAgent) ensureAgent();
+      finish();
+      return;
+    }
+
+    const sourceEl =
+      opts.sourceEl ||
+      modeToggleEl?.querySelector(`[data-mode-opt="${mode}"]`) ||
+      modeToggleEl;
+    const sourceRect = opts.sourceRect || captureRect(sourceEl);
+
+    if (isAgent) {
+      ensureAgent();
+      dockModeSwitch(false);
+      if (agentViewEl) {
+        agentViewEl.hidden = false;
+        document.body.classList.remove("mode-agent");
+        animateExpand(agentViewEl, sourceRect, { duration: 520 }).then(finish);
+      } else {
+        finish();
+      }
+    } else {
+      document.body.classList.remove("mode-agent");
+      scene.setSuspended?.(false);
+      if (agentViewEl) {
+        animateCollapse(agentViewEl, sourceRect, { duration: 390 }).then(finish);
+      } else {
+        finish();
+      }
+    }
+  }
+
+  modeToggleEl?.addEventListener("click", (event) => {
+    const option = event.target?.closest?.("[data-mode-opt]");
+    const next = option?.dataset?.modeOpt || (mode === "agent" ? "tree" : "agent");
+    if (next !== mode) setMode(next, { sourceEl: option || modeToggleEl });
+  });
+  window.addEventListener("hashchange", () => {
+    const m = new URLSearchParams(location.hash.replace(/^#/, "")).get("mode");
+    if (m === "agent" && mode !== "agent") setMode("agent");
+    else if (m !== "agent" && mode === "agent") setMode("tree");
+  });
+
+  const initialMode =
+    new URLSearchParams(location.hash.replace(/^#/, "")).get("mode") === "agent"
+      ? "agent"
+      : "tree";
+  applyGlobalTheme(currentAgentTheme, { persist: false, syncAgent: false });
+  seasonSettingEl?.addEventListener("change", () => {
+    const value = seasonSettingEl.value;
+    if (value === "none") {
+      applyGlobalTheme(previousAgentTheme || "hud");
+      return;
+    }
+    if (currentAgentTheme !== "winter" && currentAgentTheme !== "newyear") {
+      previousAgentTheme = currentAgentTheme;
+    }
+    applyGlobalTheme(value);
+  });
+  setMode(initialMode, { animate: false });
 
   const s = stats();
   const dsMeta = meta().meta || {};
@@ -272,8 +517,7 @@ async function boot() {
     introUiReleased = true;
     document.body.classList.remove("ui-intro");
     document.body.classList.remove("idle");
-    // 首次引导由小助手自动完成（见 TreeScene.startCompanionTour）；
-    // 这里不再弹旧的模态引导，避免两个导览叠加。
+    setTimeout(() => maybeShowTour(), 1800);
   }
   window.addEventListener("eco:intro-done", releaseIntroUI);
   // 兜底：极端情况下动画未触发，界面也不会一直消失

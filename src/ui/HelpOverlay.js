@@ -9,7 +9,7 @@ const STEPS = [
   },
   {
     title: "从左边开始探索",
-    body: "左侧探索栏可以搜索、按类群/层位/化学分类筛选，也可以随机漫游、看看今日分子。底栏可以快速飞到冠层或根系。按 H 可以隐藏全部界面和小助手，只留世界树；再按一次恢复。",
+    body: "左侧探索栏可以搜索、按类群/层位/化学分类筛选，也可以随机漫游、看看今日分子。底栏可以快速飞到冠层或根系。按 H 可以隐藏全部界面，只留世界树；再按一次恢复。",
   },
   {
     title: "点开一颗分子",
@@ -116,3 +116,13 @@ export function openAbout() {
   });
 }
 
+/** 首次访问自动展示导览（智能体分栏版入口仍为世界树页的 HelpOverlay） */
+export function maybeShowTour() {
+  let seen = false;
+  try {
+    seen = localStorage.getItem(TOUR_KEY) === "1";
+  } catch (_) {}
+  if (!seen) {
+    setTimeout(() => openTour(), 1200);
+  }
+}

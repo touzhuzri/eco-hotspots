@@ -1,0 +1,84 @@
+/****************************************************************************
+ * Copyright 2021 EPAM Systems
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ ***************************************************************************/
+'use strict';
+
+Object.defineProperty(exports, '__esModule', { value: true });
+
+var BaseOperation = require('../BaseOperation.js');
+var OperationType = require('../OperationType.js');
+
+class BondAttr extends BaseOperation.BaseOperation {
+  data;
+  data2;
+  constructor(bondId, attribute, value, needInvalidateBond = true) {
+    super(OperationType.OperationType.BOND_ATTR, OperationType.OperationPriority.BOND_ATTR);
+    this.data = bondId !== undefined && attribute !== undefined ? {
+      bid: bondId,
+      attribute,
+      value,
+      needInvalidateBond
+    } : null;
+    this.data2 = null;
+  }
+  execute(restruct) {
+    if (this.data) {
+      const {
+        attribute,
+        bid,
+        value,
+        needInvalidateBond
+      } = this.data;
+      const bond = restruct.molecule.bonds.get(bid);
+      if (!bond) {
+        return;
+      }
+      this.data2 ??= {
+        bid,
+        attribute,
+        value: bond[attribute],
+        needInvalidateBond
+      };
+      bond[attribute] = value;
+      if (this.data.needInvalidateBond) {
+        BaseOperation.BaseOperation.invalidateBond(restruct, bid);
+      }
+      if (attribute === 'type') {
+        BaseOperation.BaseOperation.invalidateLoop(restruct, bid);
+      }
+    }
+  }
+  isDummy(restruct) {
+    if (this.data) {
+      const {
+        attribute,
+        bid,
+        value
+      } = this.data;
+      const bond = restruct.molecule.bonds.get(bid);
+      return bond ? bond[attribute] === value : false;
+    }
+    return false;
+  }
+  invert() {
+    const inverted = new BondAttr();
+    inverted.data = this.data2;
+    inverted.data2 = this.data;
+    return inverted;
+  }
+}
+
+exports.BondAttr = BondAttr;
+//# sourceMappingURL=BondAttr.js.map

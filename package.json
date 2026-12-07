@@ -12,6 +12,8 @@
     "docs:pdf": "node scripts/build-report.mjs"
   },
   "dependencies": {
+    "ml-gsd": "^14.3.0",
+    "ml-spectra-processing": "^14.35.1",
     "three": "^0.169.0"
   }
 }
