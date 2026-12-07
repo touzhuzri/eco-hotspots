@@ -235,6 +235,29 @@ body.idle .hotspot3d {
   pointer-events: none;
 }
 
+/* H 键：隐藏全部界面，只留世界树（智能体视图一并隐藏）；再按一次恢复 */
+body.ui-hidden .eco-search,
+body.ui-hidden .explore-rail,
+body.ui-hidden .bottom-dock,
+body.ui-hidden .detail,
+body.ui-hidden .scene-settings,
+body.ui-hidden .scene-settings-btn,
+body.ui-hidden .footer,
+body.ui-hidden .hotspot3d,
+body.ui-hidden .agent-view,
+body.ui-hidden .help-overlay,
+body.ui-hidden .claim-overlay,
+body.ui-hidden .compare-dialog,
+body.ui-hidden .eco-tip,
+body.ui-hidden .link-plate,
+body.ui-hidden .sel-class,
+body.ui-hidden .hand-cursor,
+body.ui-hidden .hand-cam,
+body.ui-hidden .hand-legend {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
 /* 首次进入：树完全长成前先隐藏整套界面 */
 body.ui-intro .eco-search,
 body.ui-intro .explore-rail,
@@ -1207,6 +1230,12 @@ body.ui-intro .hotspot3d {
   .eco-search { width: min(420px, 30vw); }
 }
 
+/* 4K：继续加宽面板，但 UI 本身不再放大到 2 倍 */
+@media (min-width: 3000px) {
+  .detail { width: min(560px, 30vw); }
+  .eco-search { width: min(440px, 24vw); }
+}
+
 /* 中等桌面 / 小笔记本 */
 @media (max-width: 1100px) {
   .detail {
@@ -2081,6 +2110,12 @@ code.wrap {
   transition: width 0.22s ease, transform 0.28s ease, opacity 0.9s ease;
 }
 .explore-rail.is-collapsed { width: 52px; padding: 9px 7px; overflow: hidden; }
+@media (min-width: 1800px) {
+  .explore-rail:not(.is-collapsed) { width: 264px; }
+}
+@media (min-width: 3000px) {
+  .explore-rail:not(.is-collapsed) { width: 288px; }
+}
 .explore-rail.is-collapsed .rail-body { display: none; }
 .explore-rail.is-collapsed .rail-title { display: none; }
 .explore-rail.is-collapsed .rail-collapse { margin: 0 auto; }

@@ -183,5 +183,16 @@ THIRD_PARTY_NOTICES.md        第三方版本、来源与许可证清单
 - **JSME**：BSD-3-Clause
 - **Ketcher / Indigo**：Apache-2.0
 - **Three.js**：MIT
-- 其他依赖与许可证见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
-- 华中农业大学校徽版权归华中农业大学所有，本项目仅用于非商业校园科学传播；商用需另行取得授权。
+- 其他依赖与许可证见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 与 [`NOTICE.md`](NOTICE.md)
+- 项目代码以 **MIT License** 发布，见 [`LICENSE`](LICENSE)
+- 站点徽标、加载动画和世界树造型自制或程序化生成，不包含其他学校、机构或商业品牌标识。
+
+## 参赛与评测材料
+
+随发布同步的材料与评测脚本：
+
+- [`docs/TECHNICAL-REPORT.md`](docs/TECHNICAL-REPORT.md)：技术文档索引与重新生成方式（PDF 见 `docs/technical-report.pdf`）
+- [`docs/COMPETITION-CHECKLIST.md`](docs/COMPETITION-CHECKLIST.md)：提交要求逐项对照
+- [`docs/DEMO-SCRIPTS.md`](docs/DEMO-SCRIPTS.md)：演示视频脚本
+- [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md)、[`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)、[`docs/PUBLISH.md`](docs/PUBLISH.md)、[`docs/AI-ARCHITECTURE.md`](docs/AI-ARCHITECTURE.md)：环境、性能、发布与 AI 架构说明
+- 评测脚本 `scripts/agent-eval.mjs`、`scripts/rag-eval.mjs`、`scripts/citation-eval.mjs`，题集 `data/agent-eval/`、`data/kb-eval/`；`npm test` 运行 `scripts/*.test.mjs`

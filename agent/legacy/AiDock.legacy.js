@@ -27,6 +27,9 @@ function humanSize(n) {
 /** 把服务端/网络的原始错误翻译成用户能照做的提示 */
 function friendlyError(message) {
   const s = String(message || "").trim();
+  if (/请求过于频繁|并行请求过多|演示请求较多|请求较多/i.test(s)) {
+    return s.slice(0, 160) || "当前请求较多，请稍后再试。";
+  }
   if (/429|1305|访问量过大|繁忙|overload|rate.?limit/i.test(s)) {
     return "模型服务当前比较繁忙（429），已自动重试仍未成功。请等 10–30 秒后点“重试”。";
   }
@@ -72,54 +75,21 @@ async function friendlyChatError(err) {
   return friendlyError(raw);
 }
 
-const INTRO_OPTIONS = [
-  {
-    label: "黄酮类按科分布",
-    prompt: "找出黄酮类分子，按来源科分布",
-  },
-  {
-    label: "带我去根际",
-    prompt: "带我去根际看看",
-  },
-  {
-    label: "带我逛逛",
-    random: true,
-    title: "随机挑一颗分子，让小助手滑到右边讲讲",
-  },
-  {
-    label: "找相似分子",
-    prompt: "找和当前选中分子相似的分子",
-    title: "先在世界树里选中一颗分子",
-  },
-  {
-    label: "上传 PDF / CSV 试试",
-    prompt: "上传一份 PDF、Word 或 CSV 试试",
-  },
-  {
-    label: "建立我的知识库",
-    kb: true,
-    title: "上传 PDF / Word / CSV，之后回答会自动检索并标注出处",
-  },
-  {
-    label: "上传图片识图",
-    image: true,
-    title: "结构式、论文图表、实验照片都可以先识别再核对",
-  },
-];
-
 const CAPABILITIES = [
   {
     label: "自然语言查询",
     prompt: "找出分子量 300 到 500、来自菊科的天然产物",
+    title: "例如：分子量 300–500、来自菊科的天然产物",
   },
   {
     label: "自动图表",
     prompt: "找出生物碱类分子，按来源科分布并画图",
+    title: "例如：生物碱按来源科分布并画图",
   },
   {
     label: "结构相似分子",
     prompt: "找和当前选中分子相似的分子",
-    title: "先在世界树里选中一颗分子",
+    title: "例如：和槲皮素相近的结构；先在世界树里选中一颗星",
   },
   {
     label: "识图",
@@ -132,10 +102,118 @@ const CAPABILITIES = [
     title: "让小助手滑动界面、讲解并拖动世界树",
   },
   {
+    label: "穿梭群星",
+    shuttle: true,
+    title: "让小助手带着镜头贴近星点、穿过星云，掠过冠层和根际",
+  },
+  {
     label: "带出处解释",
     prompt: "解释黄酮类分子的来源和分类，并注明 LOTUS 出处",
+    title: "例如：黄酮类的来源和分类，并注明 LOTUS 出处",
+  },
+  {
+    label: "论文 / DOI 检索",
+    prompt: "检索槲皮素 quercetin 近五年的论文，给出标题、期刊、年份和 DOI",
+    title: "例如：quercetin 近五年论文 + DOI；OpenAlex / Crossref / Europe PMC，知网/万方/Nature/WoS 给检索入口",
+  },
+  {
+    label: "研究任务",
+    research: true,
+    title: "例如：比较黄酮和生物碱的科属分布，生成可导出的研究简报",
   },
 ];
+
+const TOOL_LABELS = {
+  query_molecules: "查询 LOTUS",
+  find_similar: "相似分子",
+  render_chart: "生成图表",
+  scene_action: "场景动作",
+  explain: "读取元数据",
+  web_search: "联网搜索",
+  search_papers: "论文检索",
+  list_research_sources: "查看数据源",
+  search_knowledge: "检索知识库",
+  analyze_table: "分析表格",
+  verify_claim: "核对数据",
+};
+
+const LAST_RESEARCH_KEY = "worldtree:last-research:v1";
+const SESSION_STORAGE_KEY = "worldtree:session:v1";
+
+/** 匿名会话 ID：用于服务端保存最近一次研究，不含个人信息 */
+function getSessionId() {
+  try {
+    const saved = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (/^[A-Za-z0-9_-]{16,64}$/.test(saved || "")) return saved;
+    const raw =
+      (globalThis.crypto?.randomUUID?.() ||
+        `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`) +
+      Math.random().toString(36).slice(2);
+    const id = raw.replace(/-/g, "").slice(0, 40);
+    localStorage.setItem(SESSION_STORAGE_KEY, id);
+    return id;
+  } catch (_) {
+    return "";
+  }
+}
+
+function sessionHeaders(extra = {}) {
+  const id = getSessionId();
+  return id ? { ...extra, "x-ai-session": id } : extra;
+}
+
+function loadLastResearch() {
+  try {
+    const raw = localStorage.getItem(LAST_RESEARCH_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data?.plan?.goal || !Array.isArray(data?.plan?.steps)) return null;
+    return data;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeLocalResearch(data) {
+  try {
+    localStorage.setItem(LAST_RESEARCH_KEY, JSON.stringify(data));
+  } catch (_) {
+    // 浏览器禁用 localStorage 或空间不足时静默失败，不影响当前对话
+  }
+}
+
+function saveLastResearch(data) {
+  writeLocalResearch(data);
+  // 服务端副本：换设备 / 清缓存后仍能「继续上次」
+  try {
+    fetch("/api/ai/session/last", {
+      method: "POST",
+      headers: sessionHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(data),
+    }).catch(() => {});
+  } catch (_) {}
+}
+
+/** 启动时用服务端副本补齐本地缓存（服务端更新才覆盖） */
+async function syncResearchFromServer() {
+  try {
+    const res = await fetch("/api/ai/session/last", {
+      headers: sessionHeaders(),
+      cache: "no-store",
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    const remote = data?.session;
+    if (!remote?.plan?.goal || !Array.isArray(remote.plan.steps)) return false;
+    const local = loadLastResearch();
+    if (local && Number(local.ts || 0) >= Number(remote.ts || 0)) return false;
+    writeLocalResearch(remote);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
 
 export function mountAiDock(el, { scene } = {}) {
   if (!el) return null;
@@ -148,6 +226,7 @@ export function mountAiDock(el, { scene } = {}) {
         <span class="ai-dock-sub">世界树 · LOTUS</span>
         <span class="ai-dock-status"><i></i><b id="aiStatusBadge">连接中…</b></span>
         <button type="button" class="ai-dock-kb" id="aiKbBtn" title="上传文档，回答时自动检索引用">知识库<b id="aiKbCount">0</b></button>
+        <button type="button" class="ai-dock-continue" id="aiContinueBtn" title="恢复上次研究任务" hidden>继续上次</button>
         <button type="button" class="ai-dock-capabilities" id="aiIntroBtn" title="查看能力与示例">能力</button>
         <button type="button" class="ai-dock-collapse" id="aiCollapse">收起</button>
       </div>
@@ -160,6 +239,7 @@ export function mountAiDock(el, { scene } = {}) {
         </div>
         <div class="ai-kb-actions">
           <button type="button" class="ai-kb-upload-btn" id="aiKbUpload">＋ 上传文档</button>
+          <button type="button" class="ai-kb-upload-btn" id="aiKbReembed" title="切换向量模型后，用当前配置重建全部文档向量">重建向量</button>
           <em id="aiKbHint">支持 PDF / Word / Excel / PPT / CSV / TXT</em>
         </div>
         <div class="ai-kb-list" id="aiKbList"></div>
@@ -171,45 +251,50 @@ export function mountAiDock(el, { scene } = {}) {
             <div class="ai-msg-head">
               <span class="ai-avatar">✦</span><b>AI 分析</b><em>世界树助手</em>
             </div>
-            <p>你好，我是世界树 AI 分析助手。你可以直接用中文提问，我会先查 LOTUS 数据，再给你结果、图表和出处。</p>
+            <div class="ai-hero">
+              <div class="ai-hero-kicker">AI 研究台</div>
+              <h2>从 22.7 万条 LOTUS 结构开始</h2>
+              <p>查数据、读论文、识图、分析表格，最后导出可核对的研究简报。</p>
+              <div class="ai-hero-tasks">
+                <button type="button" data-ai-suggest="哪个科的黄酮最多？按来源科分布画图，并带我去看。">
+                  <b>查数据</b><span>例如：哪个科的黄酮最多？</span>
+                </button>
+                <button type="button" data-ai-suggest="检索槲皮素 quercetin 近五年的论文，优先 Nature，给出标题、期刊、年份和 DOI。">
+                  <b>读论文</b><span>例如：quercetin 近五年论文 + DOI</span>
+                </button>
+                <button type="button" data-ai-image="1">
+                  <b>识图</b><span>例如：这张结构式是什么分子？</span>
+                </button>
+                <button type="button" data-ai-upload="1">
+                  <b>分析表格</b><span>例如：按科统计这张 CSV</span>
+                </button>
+              </div>
+              <p class="ai-hero-tip">点任务卡会直接填入示例问题；识图和表格会先让你选文件。</p>
+            </div>
+            <p class="ai-intro-guide">我可以帮你做四类事：<b>查数据</b>（LOTUS 统计、图表、3D 定位）、<b>读论文</b>（题录、DOI、期刊）、<b>识图</b>（结构式 / 植物 / 图表）、<b>分析表格</b>（CSV / Excel 分组统计）。每个数字都会先查工具，再给你出处。</p>
             <div class="ai-capabilities">
               ${CAPABILITIES.map(
                 (c) =>
                   `<button type="button" ${
-                    c.image
-                      ? `data-ai-image="1"`
-                      : c.tour
+                    c.shuttle
+                      ? `data-ai-shuttle="1"`
+                      : c.image
+                        ? `data-ai-image="1"`
+                        : c.tour
                         ? `data-ai-tour="1"`
                         : c.kb
                           ? `data-ai-kb="1"`
                           : c.random
                             ? `data-ai-random="1"`
-                            : `data-ai-suggest="${esc(c.prompt)}"`
+                            : c.research
+                              ? `data-ai-research="1"`
+                              : `data-ai-suggest="${esc(c.prompt)}"`
                   }${c.title ? ` title="${esc(c.title)}"` : ""}>${esc(
                     c.label
                   )}</button>`
               ).join("")}
             </div>
-            <p class="ai-intro-hint">想先试试？点一个能力，或者直接输入你的问题：</p>
-            <div class="ai-intro-options">
-              ${INTRO_OPTIONS.map(
-                (o) =>
-                  `<button type="button" ${
-                    o.image
-                      ? `data-ai-image="1"`
-                      : o.tour
-                        ? `data-ai-tour="1"`
-                        : o.kb
-                          ? `data-ai-kb="1"`
-                          : o.random
-                            ? `data-ai-random="1"`
-                            : `data-ai-suggest="${esc(o.prompt)}"`
-                  }${o.title ? ` title="${esc(o.title)}"` : ""}>${esc(
-                    o.label
-                  )}</button>`
-              ).join("")}
-            </div>
-            <div class="ai-sources">数据来源：LOTUS frozen 260413 · 仅作科学传播，不构成用药建议</div>
+            <div class="ai-sources">数据来源：LOTUS frozen 260413 · 论文：OpenAlex / Crossref / Europe PMC · 仅作科学传播，不构成用药建议</div>
           </div>
         </div>
       </div>
@@ -228,6 +313,8 @@ export function mountAiDock(el, { scene } = {}) {
         <span class="ai-dock-spark" aria-hidden="true">✦</span>
         <button type="button" class="ai-dock-upload" id="aiUpload" title="上传 PDF / Word / Excel / PPT / CSV / 文本">📎</button>
         <textarea id="aiInput" rows="1" placeholder="问点什么：例如「找出抗氧化的黄酮，按来源科分布」"></textarea>
+        <button type="button" class="ai-dock-mode" id="aiResearchMode" aria-pressed="false" title="多步规划、工具执行并生成可导出的研究简报">研究</button>
+        <button type="button" class="ai-dock-stop" id="aiStop" title="停止本轮回答" hidden>■</button>
         <button type="submit" class="ai-dock-send" id="aiSend" title="发送">↑</button>
       </form>
 
@@ -240,6 +327,8 @@ export function mountAiDock(el, { scene } = {}) {
   const form = el.querySelector("#aiForm");
   const input = el.querySelector("#aiInput");
   const sendBtn = el.querySelector("#aiSend");
+  const researchBtn = el.querySelector("#aiResearchMode");
+  const stopBtn = el.querySelector("#aiStop");
   const attach = el.querySelector("#aiAttach");
   const fileInput = el.querySelector("#aiFile");
   const kbBtn = el.querySelector("#aiKbBtn");
@@ -247,8 +336,10 @@ export function mountAiDock(el, { scene } = {}) {
   const kbList = el.querySelector("#aiKbList");
   const kbCount = el.querySelector("#aiKbCount");
   const kbFile = el.querySelector("#aiKbFile");
+  const kbReembed = el.querySelector("#aiKbReembed");
   const suggestions = el.querySelector("#aiSuggestions");
   const collapseBtn = el.querySelector("#aiCollapse");
+  const continueBtn = el.querySelector("#aiContinueBtn");
   const statusBadge = el.querySelector("#aiStatusBadge");
   const pendingEl = el.querySelector("#aiPending");
   const pendingText = el.querySelector("#aiPendingText");
@@ -256,6 +347,24 @@ export function mountAiDock(el, { scene } = {}) {
   const pendingCancel = el.querySelector("#aiPendingCancel");
   const chatHistory = [];
   let pendingAction = null;
+  let researchMode = false;
+  let activeAbort = null;
+
+  function refreshContinueBtn() {
+    if (continueBtn) continueBtn.hidden = !loadLastResearch();
+  }
+
+  function setResearchMode(value) {
+    researchMode = !!value;
+    researchBtn?.classList.toggle("is-active", researchMode);
+    researchBtn?.setAttribute("aria-pressed", String(researchMode));
+    if (researchMode) {
+      input.placeholder =
+        "研究任务：例如「对比黄酮和生物碱的来源科分布，并给出可引用简报」";
+    } else {
+      input.placeholder = "问点什么：例如「找出抗氧化的黄酮，按来源科分布」";
+    }
+  }
 
   // 打开时的透明点击遮罩：只负责拦住背后交互 + 点击收起
   const backdrop = document.createElement("div");
@@ -292,9 +401,14 @@ export function mountAiDock(el, { scene } = {}) {
     sendBtn.disabled = value;
     sendBtn.textContent = value ? "…" : "↑";
     sendBtn.title = value ? "AI 正在回答，请稍候" : "发送";
+    if (stopBtn) stopBtn.hidden = !value;
     form.classList.toggle("is-answering", value);
     input.setAttribute("aria-busy", value ? "true" : "false");
   }
+
+  stopBtn?.addEventListener("click", () => {
+    activeAbort?.abort();
+  });
 
   function markAiActive() {
     window.__aiLastActive = performance.now();
@@ -443,6 +557,17 @@ export function mountAiDock(el, { scene } = {}) {
     input.placeholder = image
       ? "问点什么：例如「这是什么分子？」"
       : "问点什么：例如「总结这份文件的要点」";
+    // 选好文件后直接给一条可执行的示例问题（不覆盖用户已输入的内容）
+    if (!input.value.trim()) {
+      const name = String(file.name || "").toLowerCase();
+      if (image) {
+        input.value =
+          "这张图片是什么？请识别可能的分子或科属，并查 LOTUS 核对，说明不确定性。";
+      } else if (/\.(csv|tsv|xlsx)$/.test(name)) {
+        input.value = "统计这张表格里每个科有多少条，并画图。";
+      }
+      if (input.value) input.dispatchEvent(new Event("input"));
+    }
     const seq = ++parseSeq;
     currentFile = file;
     currentParsed = null;
@@ -461,8 +586,9 @@ export function mountAiDock(el, { scene } = {}) {
       attach.hidden = true;
       attach.innerHTML = "";
       fileInput.value = "";
-      input.placeholder =
-        "问点什么：例如「找出抗氧化的黄酮，按来源科分布」";
+      input.placeholder = researchMode
+        ? "研究任务：例如「对比黄酮和生物碱的来源科分布，并给出可引用简报」"
+        : "问点什么：例如「找出抗氧化的黄酮，按来源科分布」";
     });
     parsePromise = parseFile(file).then((res) => {
       if (seq !== parseSeq) return res;
@@ -587,16 +713,18 @@ export function mountAiDock(el, { scene } = {}) {
         <summary><span>思考过程</span><em></em></summary>
         <div class="ai-think-body"></div>
       </details>
+      <div class="ai-plan" hidden></div>
       <div class="ai-live-status">AI 正在分析…</div>
       <div class="ai-live-tools"></div>
       <div class="ai-live-cards"></div>
       <div class="ai-live-text"></div>
       <div class="ai-live-actions"></div>
-      <div class="ai-sources">数据来源：LOTUS frozen 260413 · 仅作科学传播，不构成用药建议</div>`;
+      <div class="ai-sources">数据来源：LOTUS frozen 260413 · 论文：OpenAlex / Crossref / Europe PMC · 仅作科学传播，不构成用药建议</div>`;
     thread.appendChild(div);
     return {
       div,
       status: div.querySelector(".ai-live-status"),
+      plan: div.querySelector(".ai-plan"),
       tools: div.querySelector(".ai-live-tools"),
       cards: div.querySelector(".ai-live-cards"),
       text: div.querySelector(".ai-live-text"),
@@ -604,7 +732,406 @@ export function mountAiDock(el, { scene } = {}) {
       think: div.querySelector(".ai-think"),
       thinkMeta: div.querySelector(".ai-think summary em"),
       thinkBody: div.querySelector(".ai-think-body"),
+      sources: [],
+      toolLog: [],
+      charts: [],
+      molecules: [],
+      conflicts: [],
     };
+  }
+
+  function renderPlan(live, event) {
+    if (!live?.plan || !Array.isArray(event?.steps) || !event.steps.length) {
+      return;
+    }
+    live._plan = {
+      goal: String(event.goal || "研究任务"),
+      steps: event.steps.map((s) => ({
+        title: String(s.title || "研究步骤"),
+        tool: String(s.tool || "none"),
+      })),
+    };
+    live.plan.hidden = false;
+    live.plan.innerHTML = `
+      <div class="ai-plan-head">
+        <span>研究计划</span>
+        <b>${esc(live._plan.goal)}</b>
+      </div>
+      <ol class="ai-plan-steps">
+        ${live._plan.steps
+          .map(
+            (s, i) => `<li data-step="${i}" class="is-pending">
+              <i></i><span>${esc(s.title)}</span>
+              <em>${esc(TOOL_LABELS[s.tool] || (s.tool === "none" ? "整理" : s.tool))}</em>
+            </li>`
+          )
+          .join("")}
+      </ol>`;
+    scrollBottom();
+  }
+
+  function renderVision(live, analysis) {
+    if (!live?.cards || !analysis) return;
+    live.vision = analysis;
+    const rows = [];
+    const families = (analysis.family_candidates || [])
+      .map((c) => `${c.name} ${Math.round((Number(c.confidence) || 0) * 100)}%`)
+      .join("、");
+    const molecules = (analysis.molecule_candidates || [])
+      .map((c) => `${c.name} ${Math.round((Number(c.confidence) || 0) * 100)}%`)
+      .join("、");
+    if (families) rows.push(["科属候选", families]);
+    if (molecules) rows.push(["分子候选", molecules]);
+    if (analysis.structure_features?.length) {
+      rows.push(["结构特征", analysis.structure_features.join("、")]);
+    }
+    const confidence = Math.round(
+      (Number(analysis.overall_confidence) || 0) * 100
+    );
+    const card = document.createElement("div");
+    card.className = "ai-vision-card";
+    card.innerHTML = `
+      <div class="ai-vision-head">
+        <span>图像结构化</span>
+        <em>${esc(analysis.image_type || "other")} · 置信度 ${confidence}%</em>
+      </div>
+      ${analysis.subject ? `<p class="ai-vision-subject">${esc(analysis.subject)}</p>` : ""}
+      ${rows
+        .map(
+          ([label, value]) =>
+            `<div class="ai-vision-row"><b>${esc(label)}</b><span>${esc(
+              value
+            )}</span></div>`
+        )
+        .join("")}
+      ${
+        analysis.uncertain?.length
+          ? `<details class="ai-vision-uncertain"><summary>不确定项 ${analysis.uncertain.length} 条</summary><p>${esc(
+              analysis.uncertain.join("；")
+            )}</p></details>`
+          : ""
+      }`;
+    live.cards.appendChild(card);
+  }
+
+  function renderReflection(live, reflection) {
+    if (!live?.cards || !reflection) return;
+    live.reflection = reflection;
+    const card = document.createElement("div");
+    card.className = "ai-reflection";
+    card.innerHTML = `
+      <div class="ai-reflection-head">
+        <span>研究反思</span>
+        <em>${reflection.needs_replan ? "建议重规划" : "已核对"}</em>
+      </div>
+      <p>${esc(reflection.summary || "")}</p>
+      ${
+        reflection.issues?.length
+          ? `<ul>${reflection.issues
+              .slice(0, 5)
+              .map((x) => `<li>${esc(x)}</li>`)
+              .join("")}</ul>`
+          : ""
+      }
+      ${
+        reflection.next_steps?.length
+          ? `<div class="ai-reflection-next"><b>下一步</b>${reflection.next_steps
+              .slice(0, 4)
+              .map((x) => `<span>${esc(x)}</span>`)
+              .join("")}</div>`
+          : ""
+      }`;
+    if (reflection.next_steps?.length) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ai-reflection-continue";
+      btn.textContent = "按建议继续";
+      btn.addEventListener("click", () => {
+        setResearchMode(true);
+        setOpen(true);
+        input.value = `继续上次研究：${
+          reflection.plan_goal || live._plan?.goal || ""
+        }。请按以下建议继续：${reflection.next_steps
+          .slice(0, 4)
+          .join("；")}`;
+        submit();
+      });
+      card.appendChild(btn);
+    }
+    live.cards.appendChild(card);
+  }
+
+  function restoreLastResearch() {
+    const last = loadLastResearch();
+    if (!last) {
+      refreshContinueBtn();
+      return;
+    }
+    chatHistory.splice(
+      0,
+      chatHistory.length,
+      ...(Array.isArray(last.history) ? last.history : [])
+        .filter((m) => m?.role === "user" || m?.role === "assistant")
+        .slice(-12)
+        .map((m) => ({
+          role: m.role,
+          content: String(m.content || "").slice(0, 4000),
+        }))
+    );
+    setResearchMode(true);
+    setOpen(true);
+    const live = createLiveMessage();
+    live.status?.remove();
+    if (last.vision) renderVision(live, last.vision);
+    renderPlan(live, { goal: last.plan.goal, steps: last.plan.steps });
+    live.plan?.querySelectorAll("li").forEach((li) => {
+      li.classList.remove("is-pending", "is-running", "is-error");
+      li.classList.add("is-done");
+    });
+    if (last.reflection) renderReflection(live, last.reflection);
+    if (Array.isArray(last.conflicts)) {
+      last.conflicts.forEach((c) => renderConflict(live, c));
+    }
+    live.text.innerHTML = mdToHtml(
+      `已恢复上次研究：**${last.plan.goal}**\n\n${
+        last.answer
+          ? `上次结论摘要：${String(last.answer).slice(0, 800)}${
+              String(last.answer).length > 800 ? "…" : ""
+            }`
+          : "上次没有保存正文。"
+      }`
+    );
+    const cont = document.createElement("button");
+    cont.type = "button";
+    cont.className = "ai-report-btn";
+    cont.textContent = "继续追问";
+    cont.addEventListener("click", () => {
+      input.focus();
+      input.placeholder = "继续追问这次研究…";
+    });
+    const redo = document.createElement("button");
+    redo.type = "button";
+    redo.className = "ai-report-btn";
+    redo.textContent = "重新执行";
+    redo.addEventListener("click", () => {
+      chatHistory.length = 0;
+      input.value = String(last.userText || last.plan.goal || "");
+      submit();
+    });
+    live.actions.append(cont, redo);
+    scrollBottom();
+  }
+
+  function updatePlanStep(live, event) {
+    const li = live?.plan?.querySelector(
+      `[data-step="${Number(event?.index)}"]`
+    );
+    if (!li) return;
+    const status = ["running", "done", "error"].includes(event.status)
+      ? event.status
+      : "pending";
+    li.classList.remove("is-pending", "is-running", "is-done", "is-error");
+    li.classList.add(`is-${status}`);
+    if (event.detail) {
+      const em = li.querySelector("em");
+      if (em) em.textContent = String(event.detail).slice(0, 60);
+    }
+  }
+
+  function finishPlan(live) {
+    if (!live?.plan || live.plan.hidden) return;
+    live.plan.querySelectorAll("li.is-running").forEach((li) => {
+      li.classList.remove("is-running");
+      li.classList.add("is-done");
+    });
+    live.plan.querySelectorAll("li.is-pending").forEach((li) => {
+      li.classList.remove("is-pending");
+      li.classList.add("is-skipped");
+    });
+  }
+
+  function addReportButton(live, payload) {
+    if (!live?.actions || !live._plan) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "ai-report-btn";
+    btn.textContent = "导出研究简报";
+    btn.title = "下载 Markdown：问题、计划、结论、工具记录与来源";
+    btn.addEventListener("click", () => downloadReport(payload));
+    live.actions.appendChild(btn);
+  }
+
+  function downloadReport({
+    userText,
+    answer,
+    plan,
+    vision,
+    reflection,
+    sources,
+    tools,
+    charts,
+    molecules,
+    conflicts,
+  }) {
+    const now = new Date();
+    const stamp = now.toISOString().slice(0, 10);
+    const visionLines = [];
+    if (vision) {
+      visionLines.push(
+        `- 图像类型：${vision.image_type || "other"}`,
+        `- 主体：${vision.subject || "未给出"}`,
+        `- 总体置信度：${Math.round(
+          (Number(vision.overall_confidence) || 0) * 100
+        )}%`
+      );
+      const families = (vision.family_candidates || [])
+        .map((x) => `${x.name}（${Math.round((Number(x.confidence) || 0) * 100)}%）`)
+        .join("、");
+      const molecules = (vision.molecule_candidates || [])
+        .map((x) => `${x.name}（${Math.round((Number(x.confidence) || 0) * 100)}%）`)
+        .join("、");
+      if (families) visionLines.push(`- 科属候选：${families}`);
+      if (molecules) visionLines.push(`- 分子候选：${molecules}`);
+      if (vision.structure_features?.length) {
+        visionLines.push(`- 结构特征：${vision.structure_features.join("、")}`);
+      }
+      if (vision.uncertain?.length) {
+        visionLines.push(`- 不确定项：${vision.uncertain.join("；")}`);
+      }
+    }
+    const reflectionLines = [];
+    if (reflection) {
+      reflectionLines.push(`- 判断：${reflection.summary || ""}`);
+      for (const item of reflection.issues || []) {
+        reflectionLines.push(`- 局限：${item}`);
+      }
+      for (const item of reflection.next_steps || []) {
+        reflectionLines.push(`- 下一步：${item}`);
+      }
+    }
+    const conflictLines = [];
+    for (const c of conflicts || []) {
+      conflictLines.push(
+        `- ${c.source_label || "资料"} 声称 ${Number(c.claimed || 0).toLocaleString(
+          "zh-CN"
+        )}，LOTUS 实际 ${Number(c.actual || 0).toLocaleString("zh-CN")}，差异 ${
+          Number(c.percent || 0) > 0 ? "+" : ""
+        }${Number(c.percent || 0).toFixed(1)}%（容差 ±${Number(
+          c.tolerance_pct || 0
+        )}%）：${c.verdict === "consistent" ? "一致" : "有差异"}`
+      );
+    }
+    const moleculeLines = (molecules || []).map(
+      (m) => `- ${m.name || "未命名"} · InChIKey \`${m.inchikey}\``
+    );
+    const chartLines = [];
+    for (const c of charts || []) {
+      chartLines.push(`### ${c.title || "图表"}`, "");
+      if (Array.isArray(c.data) && c.data.length) {
+        chartLines.push("| 项目 | 数值 |", "| --- | --- |");
+        for (const row of c.data.slice(0, 20)) {
+          chartLines.push(`| ${row.label} | ${row.value} |`);
+        }
+      } else {
+        chartLines.push(`（${c.type || "chart"}，无表格数据）`);
+      }
+      chartLines.push("");
+    }
+    const sourceLines = [];
+    const seenSources = new Set();
+    for (const s of sources || []) {
+      const key = `${s.url || ""}|${s.name || ""}|${s.chunk || ""}`;
+      if (seenSources.has(key)) continue;
+      seenSources.add(key);
+      if (s.url) {
+        const meta = [s.year, s.journal].filter(Boolean).join(", ");
+        sourceLines.push(
+          `- 【${s.tag || s.sourceType || "资料"}】${s.name || s.url}${
+            meta ? `（${meta}）` : ""
+          } — ${s.url}`
+        );
+      } else if (s.sourceType === "paper") {
+        const meta = [s.year, s.journal].filter(Boolean).join(", ");
+        sourceLines.push(
+          `- 【${s.tag || "论文"}】${s.name}${meta ? `（${meta}）` : ""}`
+        );
+      } else if (s.name) {
+        sourceLines.push(
+          `- 【${s.tag || s.sourceType || "资料"}】《${s.name}》第 ${
+            s.chunk ?? "?"
+          } 段${
+            s.score != null
+              ? `（相关度 ${Math.round(Number(s.score) * 100)}%）`
+              : ""
+          }`
+        );
+      }
+    }
+    const lines = [
+      `# 世界树研究简报：${plan?.goal || userText.slice(0, 60)}`,
+      "",
+      `- 生成时间：${now.toLocaleString("zh-CN")}`,
+      `- 数据底座：LOTUS frozen 260413`,
+      `- 说明：仅作科学传播与教学演示，不构成用药建议。`,
+      "",
+      "## 研究问题",
+      "",
+      userText,
+      "",
+      "## 研究计划",
+      "",
+      ...(plan?.steps || []).map(
+        (s, i) =>
+          `${i + 1}. ${s.title}${s.tool && s.tool !== "none" ? `（${TOOL_LABELS[s.tool] || s.tool}）` : ""}`
+      ),
+      "",
+      ...(visionLines.length
+        ? ["## 图像结构化", "", ...visionLines, ""]
+        : []),
+      "## 结论",
+      "",
+      answer || "（本轮没有生成正文）",
+      "",
+      ...(reflectionLines.length
+        ? ["## 研究反思", "", ...reflectionLines, ""]
+        : []),
+      ...(conflictLines.length
+        ? ["## 数据核对", "", ...conflictLines, ""]
+        : []),
+      ...(moleculeLines.length
+        ? ["## 分子记录", "", ...moleculeLines, ""]
+        : []),
+      "## 工具记录",
+      "",
+      ...(tools?.length
+        ? tools.map((t) => `- ${t.name}：${t.summary || "已执行"}`)
+        : ["- 无"]),
+      "",
+      "## 图表",
+      "",
+      ...(chartLines.length ? chartLines : ["- 无", ""]),
+      "## 来源",
+      "",
+      ...(sourceLines.length
+        ? sourceLines
+        : ["- 本轮没有可结构化的引用；LOTUS 统计以工具返回为准。"]),
+      "",
+      "---",
+      "",
+      "由「世界树 · LOTUS AI 分析」生成。论文/网站引用请回到对话中的原始链接核对。",
+      "",
+    ];
+    const blob = new Blob([lines.join("\n")], {
+      type: "text/markdown;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `世界树研究简报-${stamp}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   function addSceneProposal(live, event) {
@@ -657,16 +1184,151 @@ export function mountAiDock(el, { scene } = {}) {
   });
   pendingCancel.addEventListener("click", clearPending);
 
-  function addToolChip(live, name, result) {
-    const labels = {
-      query_molecules: "查询 LOTUS",
-      find_similar: "相似分子",
-      render_chart: "生成图表",
-      scene_action: "场景动作",
-      explain: "读取元数据",
-      web_search: "联网搜索",
-      search_knowledge: "检索知识库",
+  /** 论文检索入口：知网/万方/Nature/WoS 直接点开，不把入口伪装成已检索结果 */
+  function addPaperLinks(live, result) {
+    const links = Array.isArray(result?.links) ? result.links : [];
+    live._paperLinks ||= new Set();
+    live._paperSources ||= new Set();
+    let box = live.cards.querySelector(".ai-paper-links");
+    if (links.length && !box) {
+      box = document.createElement("div");
+      box.className = "ai-paper-links";
+      box.innerHTML = `<div class="ai-paper-links-head">文献检索入口</div>`;
+      live.cards.appendChild(box);
+    }
+    for (const link of links) {
+      const url = String(link?.url || "").trim();
+      if (!/^https?:\/\//i.test(url) || live._paperLinks.has(url)) continue;
+      live._paperLinks.add(url);
+      const a = document.createElement("a");
+      a.className = "ai-paper-link";
+      a.href = url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.innerHTML = `<span>${esc(
+        link.label || link.source || "文献"
+      )}</span><em>${esc(link.note || "")}</em>`;
+      box.appendChild(a);
+    }
+    const papers = [
+      ...(Array.isArray(result?.results) ? result.results : []).map((p) => ({
+        ...p,
+        tag: "论文",
+      })),
+      ...(Array.isArray(result?.alternatives) ? result.alternatives : []).map(
+        (p) => ({ ...p, tag: "公开替代" })
+      ),
+    ].slice(0, 8);
+    for (const paper of papers) {
+      const name = String(paper.title || paper.name || "").trim();
+      const doi = String(paper.doi || "").trim();
+      const url = String(
+        doi
+          ? /^https?:\/\//i.test(doi)
+            ? doi
+            : `https://doi.org/${doi.replace(/^doi:\s*/i, "")}`
+          : paper.url || ""
+      ).trim();
+      const key = `${name}|${url}`;
+      if (!name || live._paperSources.has(key)) continue;
+      live._paperSources.add(key);
+      live.sources.push({
+        tag: paper.tag || "论文",
+        sourceType: "paper",
+        name,
+        url,
+        year: paper.year || "",
+        journal: paper.journal || "",
+        snippet: paper.abstract || paper.snippet || "",
+      });
+    }
+  }
+
+  function addWebSources(live, result) {
+    const rows = Array.isArray(result?.results) ? result.results : [];
+    live._webSources ||= new Set();
+    for (const row of rows.slice(0, 6)) {
+      const url = String(row.url || "").trim();
+      const name = String(row.title || url).trim();
+      const key = `${name}|${url}`;
+      if (!url || live._webSources.has(key)) continue;
+      live._webSources.add(key);
+      live.sources.push({
+        tag: "网站",
+        sourceType: "website",
+        name,
+        url,
+        snippet: row.snippet || "",
+      });
+    }
+  }
+
+  /** 把工具返回的分子做成可点击 chip：点开右侧详情卡并定位 3D */
+  function addMoleculeChips(live, name, result) {
+    if (!live?.cards || !result || result.ok === false) return;
+    const rows = [];
+    const push = (m) => {
+      const key = String(m?.inchikey || "").trim();
+      if (!key) return;
+      const label = String(m?.name || m?.nameZh || key).slice(0, 80);
+      rows.push({ key, label });
     };
+    if (name === "query_molecules") (result.samples || []).slice(0, 5).forEach(push);
+    else if (name === "find_similar") (result.results || []).slice(0, 5).forEach(push);
+    else if (name === "explain") (result.molecules || []).slice(0, 5).forEach(push);
+    if (!rows.length) return;
+
+    live._molKeys ||= new Set();
+    live.molecules ||= [];
+    let box = live.cards.querySelector(".ai-mol-chips");
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "ai-mol-chips";
+      box.innerHTML = `<span>点开核对</span>`;
+      live.cards.appendChild(box);
+    }
+    for (const row of rows) {
+      if (live._molKeys.has(row.key)) continue;
+      live._molKeys.add(row.key);
+      live.molecules.push({ name: row.label, inchikey: row.key });
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.dataset.molKey = row.key;
+      btn.textContent = row.label;
+      btn.title = `在详情卡中打开 ${row.label}（${row.key}）`;
+      box.appendChild(btn);
+    }
+  }
+
+  function renderConflict(live, conflict) {
+    if (!live?.cards || !conflict || !conflict.ok) return;
+    live.conflicts ||= [];
+    live.conflicts.push(conflict);
+    const consistent = conflict.verdict === "consistent";
+    const n = (v) => Number(v || 0).toLocaleString("zh-CN");
+    const card = document.createElement("div");
+    card.className = `ai-conflict ${consistent ? "is-ok" : "is-warn"}`;
+    card.innerHTML = `
+      <div class="ai-conflict-head">
+        <span>数据核对</span>
+        <em>${consistent ? "一致" : "有差异"}</em>
+      </div>
+      <div class="ai-conflict-row"><b>${esc(
+        conflict.source_label || "资料"
+      )} 声称</b><span>${n(conflict.claimed)}</span></div>
+      <div class="ai-conflict-row"><b>LOTUS 260413 实际</b><span>${n(
+        conflict.actual
+      )}</span></div>
+      <div class="ai-conflict-row"><b>差异</b><span>${
+        conflict.percent > 0 ? "+" : ""
+      }${Number(conflict.percent || 0).toFixed(1)}%（容差 ±${Number(
+        conflict.tolerance_pct || 0
+      )}%）</span></div>
+      <p>${esc(conflict.note || "")}</p>`;
+    live.cards.appendChild(card);
+  }
+
+  function addToolChip(live, name, result) {
     let summary = "";
     if (name === "query_molecules" && result?.ok) {
       summary = `${result.count ?? 0} 颗`;
@@ -689,8 +1351,27 @@ export function mountAiDock(el, { scene } = {}) {
         : `${result?.molecules?.length ?? 0} 条`;
     } else if (name === "web_search" && result?.ok) {
       summary = `${result.engine || "网络"} · ${result.results?.length ?? 0} 条`;
+      addWebSources(live, result);
+    } else if (name === "search_papers" && result?.ok) {
+      const n = result.results?.length ?? 0;
+      const alt = result.alternatives?.length ?? 0;
+      summary = `${result.sourceLabel || "论文"} · ${
+        n || (alt ? `公开替代 ${alt} 篇` : "检索入口")
+      }`;
+      addPaperLinks(live, result);
+    } else if (name === "list_research_sources" && result?.ok) {
+      summary = `${result.sources?.length ?? 0} 个源`;
     } else if (name === "search_knowledge" && result?.ok) {
       summary = `${result.count ?? 0} 段`;
+    } else if (name === "analyze_table" && result?.ok) {
+      summary = `${result.rows ?? 0} 行${
+        result.group_by ? ` · 按${result.group_by}` : ""
+      }`;
+    } else if (name === "verify_claim" && result?.ok) {
+      summary =
+        result.verdict === "consistent"
+          ? "与 LOTUS 一致"
+          : `与 LOTUS 差 ${Math.abs(Number(result.percent || 0)).toFixed(1)}%`;
     } else if (result?.error) {
       summary = String(result.error).slice(0, 60);
     }
@@ -698,8 +1379,13 @@ export function mountAiDock(el, { scene } = {}) {
       live.tools.innerHTML = `<div class="ai-trace"></div>`;
     }
     const span = document.createElement("span");
-    span.textContent = `${labels[name] || name}${summary ? ` · ${summary}` : ""}`;
+    span.textContent = `${TOOL_LABELS[name] || name}${summary ? ` · ${summary}` : ""}`;
     live.tools.firstChild.appendChild(span);
+    live.toolLog.push({
+      name: TOOL_LABELS[name] || name,
+      summary: summary || (result?.ok === false ? "失败" : "已执行"),
+    });
+    addMoleculeChips(live, name, result);
   }
 
   /** 知识库引用：按 文档 + 段落 去重，折叠显示原文片段 */
@@ -728,6 +1414,13 @@ export function mountAiDock(el, { scene } = {}) {
             ? "论文"
             : "网站"
         : "我的";
+      live.sources.push({
+        name: it.name,
+        chunk: it.chunk,
+        sourceType: it.sourceType,
+        tag,
+        score: it.score,
+      });
       card.innerHTML = `
         <summary>
           <span class="ai-kb-tag is-${esc(it.sourceType || "user")}">${tag}</span>
@@ -886,6 +1579,8 @@ export function mountAiDock(el, { scene } = {}) {
 
   async function streamChat(userText, file, parsed) {
     const live = createLiveMessage();
+    const ac = new AbortController();
+    activeAbort = ac;
     let finalText = "";
     let thinkText = "";
     let hadError = false;
@@ -907,6 +1602,7 @@ export function mountAiDock(el, { scene } = {}) {
           }
         : {};
       const payload = { messages: chatHistory, context };
+      if (researchMode) payload.mode = "research";
       if (file && parsed?.kind === "image" && parsed.dataUrl) {
         payload.images = [
           {
@@ -927,8 +1623,9 @@ export function mountAiDock(el, { scene } = {}) {
       }
       const res = await fetch("/api/ai/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: sessionHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(payload),
+        signal: ac.signal,
       });
       if (!res.ok || !res.body) {
         let detail = "";
@@ -963,6 +1660,16 @@ export function mountAiDock(el, { scene } = {}) {
           if (event.type === "status") {
             live.status.hidden = false;
             live.status.textContent = event.text || "AI 正在分析…";
+          } else if (event.type === "vision") {
+            renderVision(live, event.analysis);
+          } else if (event.type === "reflection") {
+            renderReflection(live, event.reflection);
+          } else if (event.type === "conflict") {
+            renderConflict(live, event.conflict);
+          } else if (event.type === "plan") {
+            renderPlan(live, event);
+          } else if (event.type === "step") {
+            updatePlanStep(live, event);
           } else if (event.type === "think") {
             thinkText += event.text || "";
             live.think.hidden = false;
@@ -986,9 +1693,12 @@ export function mountAiDock(el, { scene } = {}) {
           } else if (event.type === "source") {
             addSources(live, event.items);
           } else if (event.type === "chart") {
+            live.charts.push(event.spec);
             live.cards.insertAdjacentHTML("beforeend", chartHtml(event.spec));
           } else if (event.type === "scene") {
             addSceneProposal(live, event);
+          } else if (event.type === "done") {
+            finishPlan(live);
           } else if (event.type === "error") {
             hadError = true;
             live.status.textContent = "分析失败";
@@ -1007,21 +1717,61 @@ export function mountAiDock(el, { scene } = {}) {
       if (finalText.trim() && !hadError) {
         chatHistory.push({ role: "assistant", content: finalText.trim() });
       }
+      if (live._plan && finalText.trim() && !hadError) {
+        addReportButton(live, {
+          userText,
+          answer: finalText.trim(),
+          plan: live._plan,
+          vision: live.vision || null,
+          reflection: live.reflection || null,
+          sources: live.sources,
+          tools: live.toolLog,
+          charts: live.charts,
+          molecules: live.molecules,
+          conflicts: live.conflicts,
+        });
+        if (researchMode) {
+          saveLastResearch({
+            userText,
+            plan: live._plan,
+            vision: live.vision || null,
+            reflection: live.reflection || null,
+            answer: finalText.trim().slice(0, 12000),
+            history: chatHistory.slice(-10).map((m) => ({
+              role: m.role,
+              content: String(m.content || "").slice(0, 4000),
+            })),
+            sources: live.sources.slice(-20),
+            tools: live.toolLog.slice(-20),
+            charts: live.charts.slice(-5),
+            molecules: live.molecules.slice(-20),
+            conflicts: live.conflicts.slice(-10),
+            ts: Date.now(),
+          });
+          refreshContinueBtn();
+        }
+      }
       if (!finalText.trim() || hadError) addRetry();
       scrollBottom();
     } catch (err) {
       live.status.remove();
-      const message = await friendlyChatError(err);
+      const aborted =
+        err?.name === "AbortError" || /aborted|abort/i.test(String(err?.message));
+      const message = aborted
+        ? "已停止本轮回答。"
+        : await friendlyChatError(err);
       live.text.innerHTML = `<p class="ai-error">${esc(message)}</p>`;
       if (live.tools.firstChild) {
         live.tools.firstChild.insertAdjacentHTML(
           "beforeend",
-          "<span>请求失败</span>"
+          `<span>${aborted ? "已停止" : "请求失败"}</span>`
         );
       }
       addRetry();
       scrollBottom();
-      console.warn("[ai-dock]", err);
+      if (!aborted) console.warn("[ai-dock]", err);
+    } finally {
+      if (activeAbort === ac) activeAbort = null;
     }
   }
 
@@ -1086,8 +1836,9 @@ export function mountAiDock(el, { scene } = {}) {
         attach.hidden = true;
         attach.innerHTML = "";
         fileInput.value = "";
-        input.placeholder =
-          "问点什么：例如「找出抗氧化的黄酮，按来源科分布」";
+        input.placeholder = researchMode
+          ? "研究任务：例如「对比黄酮和生物碱的来源科分布，并给出可引用简报」"
+          : "问点什么：例如「找出抗氧化的黄酮，按来源科分布」";
       }
       input.value = "";
       input.style.height = "auto";
@@ -1130,7 +1881,15 @@ export function mountAiDock(el, { scene } = {}) {
   });
 
   window.addEventListener("eco:ai-config-changed", refreshAiBadge);
+  window.addEventListener("eco:ui-close", () => setOpen(false));
   refreshAiBadge();
+  refreshContinueBtn();
+  continueBtn?.addEventListener("click", restoreLastResearch);
+
+  // 服务端「最近一次研究」补齐本地缓存
+  syncResearchFromServer().then((updated) => {
+    if (updated) refreshContinueBtn();
+  });
 
   el.querySelector("#aiIntroBtn")?.addEventListener("click", () => {
     setOpen(true);
@@ -1169,6 +1928,10 @@ export function mountAiDock(el, { scene } = {}) {
     markAiActive();
     input.style.height = "auto";
     input.style.height = `${Math.min(120, input.scrollHeight)}px`;
+  });
+  researchBtn?.addEventListener("click", () => {
+    setResearchMode(!researchMode);
+    input.focus();
   });
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -1213,6 +1976,31 @@ export function mountAiDock(el, { scene } = {}) {
   el.querySelector("#aiKbUpload")?.addEventListener("click", () =>
     kbFile.click()
   );
+  kbReembed?.addEventListener("click", () => {
+    if (
+      !window.confirm(
+        "用当前向量配置重新向量化全部文档？内置知识库和已上传文档都会重算，耗时取决于文档数量。"
+      )
+    ) {
+      return;
+    }
+    kbReembed.disabled = true;
+    const hint = el.querySelector("#aiKbHint");
+    if (hint) hint.textContent = "正在重建向量…";
+    fetch("/api/ai/kb/reembed", { method: "POST" })
+      .then((r) => r.json().catch(() => ({})))
+      .then((j) => {
+        if (!j.ok) throw new Error(j.error || "重建失败");
+        if (hint) hint.textContent = `已排队 ${j.queued || 0} 个文档，后台向量化中`;
+      })
+      .catch((err) => {
+        if (hint) hint.textContent = `重建失败：${String(err.message || err)}`;
+      })
+      .finally(() => {
+        kbReembed.disabled = false;
+        refreshKb();
+      });
+  });
   kbFile?.addEventListener("change", () => {
     const f = kbFile.files?.[0];
     if (f) uploadToKb(f);
@@ -1232,6 +2020,30 @@ export function mountAiDock(el, { scene } = {}) {
 
   // 建议 chips
   el.addEventListener("click", (e) => {
+    const mol = e.target.closest("[data-mol-key]");
+    if (mol) {
+      const key = mol.dataset.molKey || "";
+      const ok = scene?.selectByInchikey?.(key);
+      if (ok) {
+        setOpen(false);
+      } else {
+        mol.classList.add("is-missing");
+        mol.title = "世界树里没有找到这颗分子";
+      }
+      return;
+    }
+    const shuttle = e.target.closest("[data-ai-shuttle]");
+    if (shuttle) {
+      setOpen(false);
+      setTimeout(() => scene?.startStarShuttle?.(), 320);
+      return;
+    }
+    const uploadChip = e.target.closest("[data-ai-upload]");
+    if (uploadChip) {
+      setOpen(true);
+      fileInput.click();
+      return;
+    }
     const imageChip = e.target.closest("[data-ai-image]");
     if (imageChip) {
       setOpen(true);
@@ -1254,6 +2066,15 @@ export function mountAiDock(el, { scene } = {}) {
     if (random) {
       setOpen(false);
       setTimeout(() => scene?.startRandomCompanionNarration?.(), 320);
+      return;
+    }
+    const research = e.target.closest("[data-ai-research]");
+    if (research) {
+      setResearchMode(true);
+      setOpen(true);
+      input.value =
+        "对比黄酮类和生物碱类的来源科分布，并生成一份带来源的研究简报";
+      input.focus();
       return;
     }
     const chip = e.target.closest("[data-ai-suggest]");

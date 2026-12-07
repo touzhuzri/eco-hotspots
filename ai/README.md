@@ -179,3 +179,8 @@ Key 配置二选一：`ai/.env`（模板见 `ai/.env.example`），或启动后�
 | `AI_MAX_TOOL_ROUNDS` | `16` | 单次对话最大工具轮次 |
 
 未配置 Key 时服务仍可启动：`/api/ai/chat` 返回演示应答（演示 `list_files` 等本地工具轨迹），健康接口 `hasKey=false`。
+
+## 随 main 同步的评测与辅助模块
+
+- `ai/tables.mjs`：上传表格的结构化分析（零依赖）；`ai/verify.mjs`：资料数量断言与 LOTUS 实际统计的确定性比较。二者随发布同步入库；当前 harness 经 `ai/files.mjs` 读取附件，后续可接入 `ai/tools/` 工具注册表。
+- 评测脚本：`scripts/agent-eval.mjs`（智能体任务）、`scripts/rag-eval.mjs`（RAG 题集 `data/kb-eval/questions.json`）、`scripts/citation-eval.mjs`（引用核验）。

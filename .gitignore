@@ -48,3 +48,6 @@ plugins/
 /4.jpeg
 *-probe-tmp.html
 /.claude/
+
+# Agent 评测明细（每次运行生成）
+data/agent-eval/last-run.json

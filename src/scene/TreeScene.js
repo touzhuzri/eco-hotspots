@@ -1153,6 +1153,14 @@ export function mountTreeScene(rootEl) {
   }
   window.addEventListener("keydown", (e) => {
     if (wasdTyping(e)) return;
+    // H：隐藏/恢复全部界面（含智能体视图），再按一次恢复
+    if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "h") {
+      e.preventDefault();
+      document.body.classList.toggle("ui-hidden");
+      document.body.classList.remove("idle");
+      lastInteraction = performance.now();
+      return;
+    }
     // 智能体视图下场景快捷键暂停，避免操作到看不见的世界树
     if (document.body.classList.contains("mode-agent")) return;
     // `~`（Backquote）：开关第一人称
@@ -1438,6 +1446,10 @@ export function mountTreeScene(rootEl) {
         document.body.classList.remove("ui-intro");
         document.body.classList.remove("idle");
         lastInteraction = performance.now();
+        // 性能埋点：世界树入场完成（相对页面加载的毫秒数）
+        if (!window.__worldTreeReadyAt) {
+          window.__worldTreeReadyAt = performance.now();
+        }
         window.dispatchEvent(new CustomEvent("eco:intro-done"));
       }
     }
@@ -1547,7 +1559,7 @@ export function mountTreeScene(rootEl) {
   let clockBudMat = null;
   const clockHandCoreMats = [];
   let clockHub = null;
-  // 校徽只作为点阵采样的遮罩，不渲染原图
+  // 徽标只作为点阵采样的遮罩，不渲染原图
   let clockEmblemMask = null;
 
   /**
@@ -2529,7 +2541,7 @@ export function mountTreeScene(rootEl) {
     clockHub.renderOrder = 3;
     ring.add(clockHub);
 
-    // 校徽仅作为像素遮罩：星点按 alpha/亮度对比采样，原图不进入画面
+    // 徽标仅作为像素遮罩：星点按 alpha/亮度对比采样，原图不进入画面
     clockEmblemMask = null;
     const emblemImg = new Image();
     emblemImg.onload = () => {
@@ -2570,7 +2582,7 @@ export function mountTreeScene(rootEl) {
         }
       } catch (_) {}
     };
-    emblemImg.src = "assets/hzau-emblem.png";
+    emblemImg.src = "assets/emblem.png";
     scene.add(ring);
 
     // ── 选中光环 ──
@@ -3462,7 +3474,7 @@ export function mountTreeScene(rootEl) {
       idx++;
     };
     if (clockEmblemMask) {
-      // 用校徽 alpha/亮度做对比采样：星点按明暗密度组成校徽
+      // 用徽标 alpha/亮度做对比采样：星点按明暗密度组成徽标
       const m = clockEmblemMask;
       const size = R * 1.68;
       const inv = size / m.S;
@@ -3505,7 +3517,7 @@ export function mountTreeScene(rootEl) {
         put(rnd() * TAU, R * (0.99 + 0.32 * Math.sqrt(rnd())));
       }
     } else {
-      // 校徽遮罩未就绪时退回原来的表盘纹样
+      // 徽标遮罩未就绪时退回原来的表盘纹样
       const tickN = Math.min(n, 60 * 180);
       for (let m = 0; m < 60 && idx < tickN; m++) {
         for (let k = 0; k < 180 && idx < tickN; k++) {
@@ -5248,7 +5260,7 @@ export function mountTreeScene(rootEl) {
     // 闲置 12 秒进入钟表
     const introUI = document.body.classList.contains("ui-intro");
     const nowMs = performance.now();
-    if (introUI) {
+    if (introUI || document.body.classList.contains("ui-hidden")) {
       document.body.classList.remove("idle");
     } else if (nowMs - lastInteraction > 12000) {
       document.body.classList.add("idle");
@@ -6388,6 +6400,17 @@ export function mountTreeScene(rootEl) {
     },
     getSelected() {
       return selectedPoint();
+    },
+    /** AI 回答里的分子 chip：按 InChIKey 选中并飞到详情卡 */
+    selectByInchikey(inchikey) {
+      const key = String(inchikey || "").trim().toUpperCase();
+      if (!key) return false;
+      const p = productStars.find(
+        (s) => String(s.inchikey || "").toUpperCase() === key
+      );
+      if (!p) return false;
+      setSelected(p.id);
+      return true;
     },
     getNearby(limit = 6) {
       const filters = getState();

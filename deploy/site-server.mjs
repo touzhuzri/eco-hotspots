@@ -8,7 +8,7 @@
 
 import { createReadStream, statSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
-import { dirname, extname, join, normalize, sep } from "node:path";
+import { basename, dirname, extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -79,7 +79,12 @@ function proxyApi(req, res, urlObj) {
   } catch (_) {
     return send(res, 502, "Bad Gateway");
   }
-  const headers = { ...req.headers, host: target.host };
+  // 把真实来源 IP 传给内部服务，供 AI 限流使用；不信任浏览器自带的 XFF
+  const headers = {
+    ...req.headers,
+    host: target.host,
+    "x-real-ip": req.socket?.remoteAddress || "",
+  };
   const preq = httpRequest(
     {
       hostname: target.hostname,
@@ -136,6 +141,9 @@ const server = createServer((req, res) => {
     .replace(/^(\.\.[/\\])+/, "");
   if (!rel) rel = "index.html";
 
+  // 部分浏览器/抓取器会直接请求根路径 /favicon.ico，统一指向新徽标
+  if (rel === "favicon.ico") rel = join("assets", "favicon.ico");
+
   if (blocked(rel)) return send(res, 404, "Not Found");
 
   let file = join(ROOT, rel);
@@ -155,8 +163,13 @@ const server = createServer((req, res) => {
     const type = gzJson
       ? MIME[".json.gz"]
       : MIME[ext] || "application/octet-stream";
+    const isIcon = /^(favicon.*\.(ico|png)|apple-touch-icon.*\.png)$/i.test(
+      basename(file)
+    );
     const noCache =
-      /\.(html?|css|m?js)$/i.test(file) || file.endsWith(`${sep}index.html`);
+      isIcon ||
+      /\.(html?|css|m?js)$/i.test(file) ||
+      file.endsWith(`${sep}index.html`);
 
     res.writeHead(200, {
       "Content-Type": type,

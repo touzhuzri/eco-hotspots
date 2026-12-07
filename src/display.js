@@ -15,6 +15,8 @@ const DEFAULT_MAX_DPR = 2;
 const DEFAULT_MIN_DPR = 1;
 const DEFAULT_PIXEL_BUDGET = 8_000_000;
 
+// 与 home.html 一致，按 1920×1080 设计框缩放；
+// 上限收到 1.5，避免 2K/4K 下整块 UI 放大到挤占场景。
 const UI_DESIGN_WIDTH = 1920;
 const UI_DESIGN_HEIGHT = 1080;
 const UI_SCALE_MIN = 1;
@@ -46,7 +48,6 @@ export function getAdaptiveDpr(width, height, options = {}) {
   const budget = options.budget ?? DEFAULT_PIXEL_BUDGET;
 
   const deviceDpr = Math.max(1, window.devicePixelRatio || 1);
-
   const budgetDpr = Math.sqrt(budget / (w * h));
   const dpr = clamp(Math.min(deviceDpr, max, budgetDpr), min, max);
 
@@ -55,8 +56,8 @@ export function getAdaptiveDpr(width, height, options = {}) {
 }
 
 /**
- * UI 浮层缩放：沿用 home.html 的 1920×1080 设计框，
- * 但设置上下限，避免 4K 下把面板放大到占满屏幕。
+ * UI 浮层缩放：按 1920×1080 设计框等比缩放，
+ * 但设置 1–1.5 的上下限，避免 4K 下把面板放大到占满屏幕。
  */
 export function getUiScale() {
   const fit = Math.min(
