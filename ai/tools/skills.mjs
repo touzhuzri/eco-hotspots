@@ -60,7 +60,14 @@ export function createSkillTools({ skills } = {}) {
         },
         required: ["skill"],
       },
-      execute: async (args, ctx) => skills.read(String(args?.skill || ""), args?.path ? String(args.path) : null, workspaceRootOf(ctx)),
+      execute: async (args, ctx) => {
+        const skillId = String(args?.skill || "");
+        const result = skills.read(skillId, args?.path ? String(args.path) : null, workspaceRootOf(ctx));
+        if (result?.ok && skillId === "claude-mv" && ctx?.state && !ctx.state.workflow) {
+          ctx.state.workflow = { id: "claude-mv", stage: "build", project: "", inspections: 0, skillReads: 0, verifyCalls: 0, writes: 0, renders: 0, startedAt: new Date().toISOString() };
+        }
+        return result;
+      },
     }),
     defineTool({
       name: "skill_check",

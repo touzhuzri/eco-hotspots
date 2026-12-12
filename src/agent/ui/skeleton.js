@@ -76,7 +76,7 @@ export const SKELETON = `
           <div class="agent-plus-wrap" id="plusWrap">
             <button type="button" class="agent-icon-btn agent-plus-btn" id="plusBtn" title="添加（附件 / 工作区 / 工具）" aria-label="添加菜单" aria-haspopup="menu" aria-expanded="false">＋</button>
             <div class="agent-plus-menu" id="plusMenu" hidden role="menu" aria-label="添加菜单">
-              <button type="button" class="agent-plus-item" id="plusAttachBtn" role="menuitem">📎 添加图片或文档（可多选）</button>
+              <button type="button" class="agent-plus-item" id="plusAttachBtn" role="menuitem">📎 添加图片、语音或文档（可多选）</button>
               <div class="agent-plus-sep">工作区（本会话）</div>
               <div class="agent-plus-ws" id="plusWsList"></div>
               <button type="button" class="agent-plus-item" id="plusAddDirBtn" role="menuitem">📁 添加本机目录…</button>
@@ -89,12 +89,18 @@ export const SKELETON = `
               <button type="button" class="agent-plus-item" id="plusIrBtn" role="menuitem">📈 IR 红外光谱</button>
               <button type="button" class="agent-plus-item" id="plusFluorBtn" role="menuitem">📈 荧光光谱</button>
               <button type="button" class="agent-plus-item" id="plusNmrBtn" role="menuitem">📈 NMR 核磁谱图</button>
+              <div class="agent-plus-sep">创作</div>
+              <button type="button" class="agent-plus-item" id="plusMvBtn" role="menuitem">🎬 Claude MV（文字 / 语音）</button>
+              <div class="agent-plus-sep">模拟仪器</div>
+              <button type="button" class="agent-plus-item" id="plusUvVisLabBtn" role="menuitem">🔬 紫外-可见分光光度计</button>
+              <button type="button" class="agent-plus-item" id="plusRefractometerLabBtn" role="menuitem">🔬 WYA-3S 阿贝折射仪</button>
+              <button type="button" class="agent-plus-item" id="plusV5100LabBtn" role="menuitem">🔬 METASH V-5100 结构模型</button>
             </div>
           </div>
           <textarea class="agent-input" id="input" rows="1" placeholder="描述你想完成的事…（Enter 发送，Shift+Enter 换行）"></textarea>
           <button type="button" class="agent-send-btn" id="sendBtn" disabled>发送</button>
         </div>
-        <input type="file" id="fileInput" hidden multiple accept="image/*,.txt,.md,.markdown,.csv,.json,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx">
+        <input type="file" id="fileInput" hidden multiple accept="image/*,audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.webm,.txt,.md,.markdown,.csv,.json,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx">
       </div>
       <p class="agent-composer-hint" id="composerHint">点 ＋ 可添加多个附件 · 同一会话可连续补充文件 · 工具轨迹会逐步展示</p>
     </div>
@@ -236,8 +242,8 @@ export const SKELETON = `
           <div class="agent-chem-search-grid">
             <label class="agent-field"><span>名称包含</span><input id="chemSearchName" type="text" placeholder="如 quercetin"></label>
             <label class="agent-field"><span>分子式包含</span><input id="chemSearchFormula" type="text" placeholder="如 C15H10O7"></label>
-            <label class="agent-field"><span>类别包含（如 Flavonoids）</span><input id="chemSearchClass" type="text" placeholder="Flavonoids"></label>
-            <label class="agent-field"><span>来源科包含（如 Fabaceae）</span><input id="chemSearchFamily" type="text" placeholder="Fabaceae"></label>
+            <label class="agent-field"><span>类别包含</span><input id="chemSearchClass" type="text" placeholder="Flavonoids"></label>
+            <label class="agent-field"><span>来源科包含</span><input id="chemSearchFamily" type="text" placeholder="Fabaceae"></label>
           </div>
           <div class="agent-settings-actions"><button type="button" class="agent-setting-btn" id="chemSearchBtn">检索分子库</button></div>
           <p class="agent-setting-status" id="chemSearchStatus"></p>
@@ -319,6 +325,30 @@ export const SKELETON = `
           <div id="specPeaks"></div>
           </div>
         </div>
+      </div>
+    </aside>
+
+    <aside class="agent-instrument-drawer" id="instrumentDrawer" data-instrument="uv-vis" hidden aria-label="模拟仪器工作台">
+      <div class="agent-instrument-head">
+        <div>
+          <strong id="instrumentTitle">紫外-可见分光光度计</strong>
+          <span class="agent-instrument-sub" id="instrumentSub">260 nm 吸光度测量 · 18 步标准操作</span>
+        </div>
+        <div class="agent-instrument-actions">
+          <span class="agent-instrument-live" id="instrumentLive">正在载入本地仿真…</span>
+          <button type="button" class="agent-setting-btn" id="instrumentAiBtn" disabled>请智能体解读当前操作</button>
+          <button type="button" class="agent-setting-btn" id="instrumentRefreshBtn">重新载入</button>
+          <a class="agent-setting-btn agent-instrument-external" id="instrumentExternal" href="/vendor/instruments/uv-vis-lab/index.html" target="_blank" rel="noopener">新标签页打开</a>
+          <button type="button" class="agent-icon-btn" id="instrumentClose" title="关闭模拟仪器" aria-label="关闭模拟仪器">✕</button>
+        </div>
+      </div>
+      <div class="agent-instrument-stage">
+        <div class="agent-instrument-loading" id="instrumentLoading"><span></span><b>正在启动本地三维仪器仿真…</b></div>
+        <iframe id="instrumentFrame" title="模拟仪器教学仿真" src="about:blank" allow="fullscreen; clipboard-write"></iframe>
+      </div>
+      <div class="agent-instrument-foot">
+        <span id="instrumentFootNote">操作步骤与读数会自动回传。这里展示的是教学仿真，不是原厂软件，也不等于真实测量。</span>
+        <span id="instrumentPath">vendor/instruments/uv-vis-lab</span>
       </div>
     </aside>
 

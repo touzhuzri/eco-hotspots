@@ -5,10 +5,13 @@
  * 与工作区文件（list/tree/stat/read/write/delete）。
  * 专用业务路由（similar、kb）已随旧工具一并移除，备份在 scratch/backup-harness/。
  */
-import { parseFileBuffer } from "../files.mjs";
+import { createReadStream, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { basename, extname, join, relative } from "node:path";
+import { parseFileBuffer, isAudioFile } from "../files.mjs";
 import { unzipEntries } from "../core/zip.mjs";
 import { runChat } from "./run-chat.mjs";
 import { rebuildSessionState } from "../core/session-events.mjs";
+import { mimeForFile } from "../core/artifacts.mjs";
 
 function readBody(req, limit = 2 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -52,6 +55,70 @@ function json(res, code, obj) {
   res.end(text);
 }
 
+function dispositionHeader(name, download = false) {
+  const safeAscii = String(name || "download")
+    .replace(/[^\x20-\x7e]/g, "_")
+    .replace(/["\\]/g, "_");
+  const encoded = encodeURIComponent(String(name || "download"));
+  return `${download ? "attachment" : "inline"}; filename="${safeAscii}"; filename*=UTF-8''${encoded}`;
+}
+
+function byteRange(header, size) {
+  const match = String(header || "").match(/^bytes=(\d*)-(\d*)$/);
+  if (!match) return null;
+  const [, startRaw, endRaw] = match;
+  if (!startRaw && !endRaw) return null;
+  let start;
+  let end;
+  if (!startRaw) {
+    const suffix = Math.max(1, Math.min(size, Number(endRaw) || 1));
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    start = Number(startRaw);
+    end = endRaw ? Number(endRaw) : size - 1;
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= size || end < start) return null;
+  return { start, end: Math.min(size - 1, end) };
+}
+
+function serveWorkspaceFile(req, res, info, { download = false } = {}) {
+  const mime = mimeForFile(info.name);
+  const rangeHeader = req.headers?.range;
+  const range = rangeHeader ? byteRange(rangeHeader, info.size) : null;
+  const headers = {
+    "Content-Type": mime,
+    "Content-Disposition": dispositionHeader(info.name, download),
+    "Cache-Control": "private, max-age=0, must-revalidate",
+    "Accept-Ranges": "bytes",
+    "X-Content-Type-Options": "nosniff",
+    "Last-Modified": new Date(info.mtimeMs).toUTCString(),
+  };
+  if (rangeHeader && !range) {
+    res.writeHead(416, { ...headers, "Content-Range": `bytes */${info.size}` });
+    res.end();
+    return;
+  }
+  if (range) {
+    headers["Content-Range"] = `bytes ${range.start}-${range.end}/${info.size}`;
+    headers["Content-Length"] = range.end - range.start + 1;
+    res.writeHead(206, headers);
+  } else {
+    headers["Content-Length"] = info.size;
+    res.writeHead(200, headers);
+  }
+  if (req.method === "HEAD") {
+    res.end();
+    return;
+  }
+  const stream = createReadStream(info.abs, range ? { start: range.start, end: range.end } : undefined);
+  stream.on("error", () => {
+    if (!res.headersSent) res.writeHead(500);
+    res.destroy();
+  });
+  res.on("close", () => stream.destroy());
+  stream.pipe(res);
+}
 function decodeBase64File(res, body, maxBytes = 16 * 1024 * 1024, tooLargeMessage) {
   const data = String(body?.data || "");
   if (!data) {
@@ -79,9 +146,69 @@ function decodeBase64File(res, body, maxBytes = 16 * 1024 * 1024, tooLargeMessag
 export function createRequestHandler(runtime) {
   const { configStore, provider, workspace, loop } = runtime;
   const plugins = runtime.plugins || runtime.pluginManager || null;
+  const jobs = runtime.jobs || null;
   const skills = runtime.skills || null;
   const sessionStates = runtime.sessionStates || null;
   const sessionEvents = runtime.sessionEvents || null;
+  const streamJobEvents = (res, jobId, afterSeq = 0) => {
+    if (!jobs) {
+      res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: "任务队列未装配" }));
+      return;
+    }
+    const initial = jobs.get(jobId);
+    if (!initial) {
+      res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: "任务不存在" }));
+      return;
+    }
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    res.flushHeaders?.();
+    let closed = false;
+    let unsubscribe = () => {};
+    let heartbeat = null;
+    const send = (event) => {
+      if (closed || res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(event)}\n\n`);
+    };
+    const finish = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(heartbeat);
+      unsubscribe();
+      if (!res.writableEnded) res.end();
+    };
+    const handle = (event) => {
+      send(event);
+      if (event?.type === "done") finish();
+      if (event?.type === "job_state" && event?.job?.status === "waiting_user") finish();
+    };
+    const backlog = jobs.events(jobId, { afterSeq });
+    for (const event of backlog?.events || []) handle(event);
+    if (closed) return;
+    const latest = jobs.get(jobId);
+    if (latest?.status === "completed" || latest?.status === "failed" || latest?.status === "cancelled" || latest?.status === "waiting_user") {
+      if (!backlog?.events?.some((event) => event.type === "done")) send({ type: "done", job: latest });
+      finish();
+      return;
+    }
+    unsubscribe = jobs.subscribe(jobId, handle);
+    heartbeat = setInterval(() => {
+      if (!closed && !res.writableEnded) res.write(": heartbeat\n\n");
+    }, 15000);
+    heartbeat.unref?.();
+    res.once("close", () => {
+      closed = true;
+      clearInterval(heartbeat);
+      unsubscribe();
+    });
+  };
+
   // 请求级工作区作用域：按 workspaceId 解析项目根（查不到回退服务根）
   const wsRootFor = (id) => (id && typeof workspace.projectRootForId === "function" ? workspace.projectRootForId(String(id)) : null);
   const wsOptsFor = (id) => {
@@ -101,6 +228,16 @@ export function createRequestHandler(runtime) {
         hasKey: !!configStore.apiKey,
         maxToolRounds: runtime.maxToolRounds,
         maxAutoContinue: runtime.maxAutoContinue ?? null,
+        maxRepeatedToolCalls: runtime.maxRepeatedToolCalls ?? null,
+        warnRepeatedToolCalls: runtime.warnRepeatedToolCalls ?? null,
+        sessionSoftModelCalls: runtime.sessionSoftModelCalls ?? null,
+        sessionHardModelCalls: runtime.sessionHardModelCalls ?? null,
+        sessionSoftToolCalls: runtime.sessionSoftToolCalls ?? null,
+        sessionHardToolCalls: runtime.sessionHardToolCalls ?? null,
+        maxJobContinuations: runtime.maxJobContinuations ?? null,
+        maxJobModelCalls: runtime.maxJobModelCalls ?? null,
+        maxJobNoProgress: runtime.maxJobNoProgress ?? null,
+        jobContinuationDelayMs: runtime.jobContinuationDelayMs ?? null,
         contextBudget: runtime.contextBudget ?? null,
         contextRecentMessages: runtime.contextRecentMessages ?? null,
         permissionPreset: runtime.permissionPreset,
@@ -211,6 +348,31 @@ export function createRequestHandler(runtime) {
         "文件超过 48MB，请先压缩或截取需要阅读的部分。"
       );
       if (!buf) return;
+      if (isAudioFile(name, body?.type)) {
+        try {
+          const options = wsOptsFor(body?.workspaceId);
+          const directory = workspace.resolveInside("uploads/audio", options);
+          if (!directory.ok) return json(res, 400, { ok: false, error: directory.error });
+          mkdirSync(directory.abs, { recursive: true });
+          const extension = extname(name).toLowerCase() || ".audio";
+          const stem = String(name).slice(0, Math.max(1, name.length - extension.length)).replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "voice";
+          const storedName = `${stem}-${Date.now()}${extension}`;
+          const absolute = join(directory.abs, storedName);
+          writeFileSync(absolute, buf);
+          const relativePath = relative(directory.root, absolute).replace(/\\/g, "/");
+          return json(res, 200, {
+          ok: true,
+          kind: "audio",
+          name,
+          type: String(body?.type || "audio/*"),
+          path: relativePath,
+          bytes: buf.length,
+          note: "语音/音频已保存到工作区，可用于 Claude MV 的 audioPath。",
+          });
+        } catch (error) {
+          return json(res, 500, { ok: false, error: `语音文件保存失败：${String(error?.message || error).slice(0, 240)}` });
+        }
+      }
       const result = parseFileBuffer(name, body?.type, buf);
       console.log(`[agent] file ${name} -> ${result.ok ? `${result.chars} chars` : result.error}`);
       return json(res, 200, result);
@@ -358,6 +520,11 @@ export function createRequestHandler(runtime) {
       return wsReply(workspace.stat(wsPath, wsOpts));
     }
 
+if (url.pathname === "/api/ai/workspace/download" && (req.method === "GET" || req.method === "HEAD")) {
+      const info = workspace.fileInfo(wsPath, wsOpts);
+      if (!info?.ok) return json(res, 404, { ok: false, error: info?.error || "文件不存在" });
+      return serveWorkspaceFile(req, res, info, { download: url.searchParams.get("download") === "1" });
+    }
     if (url.pathname === "/api/ai/workspace/read" && req.method === "GET") {
       return wsReply(workspace.read(wsPath, wsOpts));
     }
@@ -412,9 +579,21 @@ export function createRequestHandler(runtime) {
       if (!sessionEvents) return json(res, 503, { ok: false, error: "事件日志未装配" });
       const sid = url.searchParams.get("sessionId") || "";
       if (!sid) return json(res, 400, { ok: false, error: "缺少 sessionId" });
+      const canceledJobs = [];
+      if (jobs) {
+        for (const job of jobs.list({ sessionId: sid, activeOnly: true })) {
+          jobs.cancel(job.id);
+          canceledJobs.push(job.id);
+        }
+      }
+      const removedState = sessionStates ? sessionStates.remove(sid) : null;
+      const partitionId = String(removedState?.workspacePartition?.id || "");
+      let workspaceCleanup = null;
+      if (workspace && /^[a-zA-Z0-9._-]+$/.test(partitionId)) {
+        workspaceCleanup = workspace.remove(`.agent-sessions/${partitionId}`, wsOptsFor(url.searchParams.get("workspaceId") || ""));
+      }
       const removed = sessionEvents.remove(sid);
-      if (sessionStates) { try { sessionStates.remove(sid); } catch (_) {} }
-      return json(res, 200, { ok: true, removed, sessionId: sid });
+      return json(res, 200, { ok: true, removed, sessionId: sid, canceledJobs, workspaceCleanup });
     }
 
     // ── 化学工作台（与 workspace 解耦）─────────────────────
@@ -539,7 +718,40 @@ export function createRequestHandler(runtime) {
       }
     }
 
+    if (url.pathname === "/api/ai/jobs" && req.method === "GET") {
+      if (!jobs) return json(res, 503, { ok: false, error: "任务队列未装配" });
+      const sessionId = url.searchParams.get("sessionId") || "";
+      const activeOnly = url.searchParams.get("all") !== "1";
+      return json(res, 200, { ok: true, jobs: jobs.list({ sessionId: sessionId || null, activeOnly }) });
+    }
+
+    const jobMatch = url.pathname.match(/^\/api\/ai\/jobs\/([^/]+)(?:\/(events|resume|cancel))?$/);
+    if (jobMatch) {
+      if (!jobs) return json(res, 503, { ok: false, error: "任务队列未装配" });
+      const jobId = decodeURIComponent(jobMatch[1]);
+      const action = jobMatch[2] || "";
+      if (!action && req.method === "GET") {
+        const job = jobs.get(jobId);
+        return job ? json(res, 200, { ok: true, job }) : json(res, 404, { ok: false, error: "任务不存在" });
+      }
+      if (action === "events" && req.method === "GET") {
+        const after = Number(url.searchParams.get("after") || url.searchParams.get("afterSeq") || 0);
+        return streamJobEvents(res, jobId, after);
+      }
+      if (action === "cancel" && req.method === "POST") {
+        const result = jobs.cancel(jobId);
+        return json(res, result.ok ? 200 : 404, result);
+      }
+      if (action === "resume" && req.method === "POST") {
+        let body = {};
+        try { body = await readBody(req); } catch (_) {}
+        const result = jobs.resume(jobId, { input: body?.input || "", resetAttempts: body?.resetAttempts === true });
+        return json(res, result.ok ? 200 : 400, result);
+      }
+      return json(res, 405, { ok: false, error: "不支持的任务操作" });
+    }
     if (url.pathname === "/api/ai/chat" && req.method === "POST") {
+      if (!jobs) return json(res, 503, { ok: false, error: "任务队列未装配" });
       let body;
       try {
         body = await readBody(req, 24 * 1024 * 1024);
@@ -547,48 +759,12 @@ export function createRequestHandler(runtime) {
         const tooLarge = /请求体过大/.test(String(err?.message || err));
         return json(res, tooLarge ? 413 : 400, { ok: false, error: err.message });
       }
-      res.writeHead(200, {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-        "X-Accel-Buffering": "no",
+      const queued = jobs.enqueue({
+        sessionId: body?.sessionId || null,
+        workspaceId: body?.workspaceId || null,
+        body,
       });
-      res.flushHeaders?.();
-
-      const abort = new AbortController();
-      const onClose = () => abort.abort();
-      res.once("close", onClose);
-      const emit = (obj) => {
-        if (!res.writableEnded && !abort.signal.aborted) {
-          res.write(`data: ${JSON.stringify(obj)}\n\n`);
-        }
-      };
-      try {
-        await runChat({
-          emit,
-          body,
-          configStore,
-          provider,
-          loop,
-          workspace,
-          plugins,
-          skills,
-          sessionStates,
-          sessionEvents,
-          signal: abort.signal,
-        });
-        if (!abort.signal.aborted) emit({ type: "done" });
-      } catch (err) {
-        console.error("[agent] chat error:", err);
-        if (!abort.signal.aborted) {
-          emit({ type: "error", message: String(err?.message || err).slice(0, 500) });
-          emit({ type: "done" });
-        }
-      } finally {
-        res.off("close", onClose);
-        if (!res.writableEnded) res.end();
-      }
-      return;
+      return streamJobEvents(res, queued.id, 0);
     }
 
     return json(res, 404, { ok: false, error: "Not Found" });

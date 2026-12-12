@@ -18,7 +18,7 @@ function matches(item, query) {
 }
 
 export function renderSessionList({
-  listEl, headTitleEl, sessions, activeId, runningIds = null,
+  listEl, headTitleEl, sessions, activeId, runningIds = null, jobStates = null,
   onSwitch, onDelete, onTogglePin, onToggleArchive,
   workspaceNames = null, query = "", showArchived = false,
 }) {
@@ -35,13 +35,15 @@ export function renderSessionList({
     return;
   }
   const running = (id) => !!(runningIds && (typeof runningIds.has === "function" ? runningIds.has(id) : runningIds.includes?.(id)));
+  const jobFor = (id) => jobStates && (typeof jobStates.get === "function" ? jobStates.get(id) : jobStates[id]) || null;
   const pinned = visible.filter((s) => s.pinned);
   const rest = visible.filter((s) => !s.pinned);
 
   const renderRow = (item) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    const isRunning = running(item.id);
+    const job = jobFor(item.id);
+    const isRunning = running(item.id) || !!job?.active;
     btn.className = `agent-session${item.id === activeId ? " is-active" : ""}${item.pinned ? " is-pinned" : ""}${item.archived ? " is-archived" : ""}${isRunning ? " is-running" : ""}`;
     if (item.pinned) {
       const pin = document.createElement("span");
@@ -55,8 +57,9 @@ export function renderSessionList({
     title.textContent = item.title || "新建会话";
     const time = document.createElement("span");
     time.className = "agent-session-time";
-    time.textContent = fmtRelativeTime(item.updatedAt || item.createdAt || Date.now());
-    time.title = fmtTime(item.updatedAt || item.createdAt || Date.now());
+    const progressText = job?.progressLabel || (job?.status === "waiting_user" ? "等待授权" : "");
+    time.textContent = progressText || fmtRelativeTime(item.updatedAt || item.createdAt || Date.now());
+    time.title = progressText ? `${progressText}\n${fmtTime(job.updatedAt || Date.now())}` : fmtTime(item.updatedAt || item.createdAt || Date.now());
     const arc = document.createElement("span");
     arc.className = "agent-session-act";
     arc.textContent = item.archived ? "↩" : "🗄";
@@ -70,7 +73,7 @@ export function renderSessionList({
     if (isRunning) {
       const runDot = document.createElement("span");
       runDot.className = "agent-session-running";
-      runDot.title = "后台运行中";
+      runDot.title = job?.progressLabel ? `后台运行：${job.progressLabel}` : "后台运行中";
       runDot.setAttribute("aria-label", "后台运行中");
       btn.appendChild(runDot);
     }
@@ -80,7 +83,7 @@ export function renderSessionList({
       e.preventDefault();
       onTogglePin?.(item.id);
     });
-    btn.title = `${item.title || "新建会话"}\n${isRunning ? "后台运行中，可直接切换；切回后可继续查看进度" : "右键置顶/取消置顶"}`;
+    btn.title = `${item.title || "新建会话"}\n${isRunning ? `${progressText || "后台运行中"}；可直接切换，切回后继续查看进度` : "右键置顶/取消置顶"}`;
     return btn;
   };
 

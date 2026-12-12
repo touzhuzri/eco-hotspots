@@ -221,8 +221,9 @@ function runCommand(command, args, { cwd, timeoutMs = 180000, env = null } = {})
 }
 
 export class ClaudeSkillService {
-  constructor({ homeDir = homedir() } = {}) {
+  constructor({ homeDir = homedir(), builtinRoot = null } = {}) {
     this.homeDir = homeDir;
+    this.builtinRoot = builtinRoot ? resolve(builtinRoot) : null;
   }
 
   _roots(workspaceRoot) {
@@ -232,6 +233,7 @@ export class ClaudeSkillService {
       const abs = resolve(dir);
       if (!roots.some((x) => x.dir === abs)) roots.push({ dir: abs, source });
     };
+    if (this.builtinRoot) add(this.builtinRoot, "builtin");
     if (workspaceRoot) {
       add(join(workspaceRoot, ".claude", "skills"), "workspace");
       add(join(workspaceRoot, "skills"), "workspace");
@@ -277,7 +279,11 @@ export class ClaudeSkillService {
         if (found.length >= MAX_SKILLS) return found;
       }
     }
-    return found.sort((a, b) => (a.source === b.source ? a.name.localeCompare(b.name) : a.source === "workspace" ? -1 : 1));
+    const priority = { builtin: 0, workspace: 1, user: 2 };
+    return found.sort((a, b) => {
+      const bySource = (priority[a.source] ?? 9) - (priority[b.source] ?? 9);
+      return bySource || a.name.localeCompare(b.name);
+    });
   }
 
   get(id, workspaceRoot = null) {

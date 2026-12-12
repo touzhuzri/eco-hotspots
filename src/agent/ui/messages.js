@@ -4,13 +4,18 @@ import { mdToHtml } from "../core/markdown.js";
 import { SUGGESTIONS } from "../core/catalog.js";
 import { paintToolChip, taskStateCardEl, todoCardEl, toolChipEl, toolDetailEl } from "./cards.js";
 import { userFiles } from "../core/history.js";
+import { messageFiles, renderFileCards } from "./artifacts.js?v=20261315";
 
-export function buildUserEl(m) {
+export function buildUserEl(m, callbacks = {}) {
+  const { onEdit, onDelete } = callbacks;
   const root = document.createElement("div");
   root.className = "agent-msg agent-msg-user";
   const body = document.createElement("div");
   body.className = "agent-msg-body";
-  body.textContent = m.text || "";
+  const textEl = document.createElement("div");
+  textEl.className = "agent-msg-text";
+  textEl.textContent = m.text || "";
+  body.appendChild(textEl);
   const files = userFiles(m);
   if (files.length) {
     const fileWrap = document.createElement("div");
@@ -34,12 +39,59 @@ export function buildUserEl(m) {
       body.appendChild(img);
     }
   }
-  root.appendChild(body);
+
+  const actions = document.createElement("div");
+  actions.className = "agent-user-actions";
+  const action = (label, handler, title) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "agent-user-action";
+    button.textContent = label;
+    button.title = title || label;
+    button.addEventListener("click", (event) => { event.stopPropagation(); handler(); });
+    return button;
+  };
+  const editor = document.createElement("div");
+  editor.className = "agent-user-editor";
+  editor.hidden = true;
+  const textarea = document.createElement("textarea");
+  textarea.className = "agent-input agent-user-editor-input";
+  textarea.rows = 3;
+  textarea.value = m.text || "";
+  const editorActions = document.createElement("div");
+  editorActions.className = "agent-user-editor-actions";
+  const editBtn = action("编辑", () => {
+    editor.hidden = false;
+    actions.hidden = true;
+    body.hidden = true;
+    textarea.value = m.text || "";
+    textarea.focus();
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+  }, "编辑这条提问并重新生成回复");
+  actions.append(editBtn, action("删除", () => onDelete?.(m), "删除这条提问及其全部回复"));
+
+  const cancel = action("取消", () => { editor.hidden = true; actions.hidden = false; body.hidden = false; });
+  const save = action("保存并重新生成", () => onEdit?.(m, textarea.value.trim()), "保存修改并重新生成这一轮回复");
+  save.classList.add("is-primary");
+  editorActions.append(save, cancel);
+  editor.append(textarea, editorActions);
+  textarea.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      onEdit?.(m, textarea.value.trim());
+    }
+    if (event.key === "Escape") {
+      editor.hidden = true;
+      actions.hidden = false;
+      body.hidden = false;
+    }
+  });
+
+  root.append(body, editor, actions);
   return root;
 }
-
 export function buildAssistantEl(msg, callbacks = {}) {
-  const { onRetry, onContinue } = callbacks;
+  const { onRetry, onContinue, onRegenerate, onBranch, onDelete } = callbacks;
   const root = document.createElement("div");
   root.className = "agent-msg agent-msg-ai";
 
@@ -52,11 +104,22 @@ export function buildAssistantEl(msg, callbacks = {}) {
   name.textContent = "Agent";
   const time = document.createElement("em");
   time.textContent = fmtTime(msg.ts || Date.now());
-  const copyBtn = document.createElement("button");
-  copyBtn.type = "button";
-  copyBtn.className = "agent-copy-btn";
-  copyBtn.textContent = "复制";
-  copyBtn.addEventListener("click", async () => {
+const actions = document.createElement("div");
+  actions.className = "agent-message-actions";
+  const actionButton = (label, className, title, handler) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `agent-message-action ${className || ""}`.trim();
+    btn.textContent = label;
+    btn.title = title || label;
+    btn.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      handler?.();
+    });
+    return btn;
+  };
+  const copyBtn = actionButton("复制", "is-copy", "复制这条回复", async () => {
     try {
       await navigator.clipboard.writeText(msg.text || "");
       copyBtn.textContent = "已复制";
@@ -66,7 +129,11 @@ export function buildAssistantEl(msg, callbacks = {}) {
       setTimeout(() => (copyBtn.textContent = "复制"), 1200);
     }
   });
-  head.append(avatar, name, time, copyBtn);
+  const regenBtn = actionButton("重新生成", "is-regenerate", "用上一条用户消息重新生成", () => onRegenerate?.(msg));
+  const branchBtn = actionButton("分支", "is-branch", "从这条回复创建新会话分支", () => onBranch?.(msg));
+  const deleteBtn = actionButton("删除", "is-delete", "删除这条回复", () => onDelete?.(msg));
+  actions.append(copyBtn, regenBtn, branchBtn, deleteBtn);
+  head.append(avatar, name, time, actions);
   root.appendChild(head);
 
   const status = document.createElement("div");
@@ -91,19 +158,35 @@ export function buildAssistantEl(msg, callbacks = {}) {
   think.append(thinkSummary, thinkBody);
   root.appendChild(think);
 
+  const toolTrace = document.createElement("details");
+  toolTrace.className = "agent-tool-trace";
+  toolTrace.hidden = !(msg.tools || []).length;
+  const toolTraceSummary = document.createElement("summary");
+  const toolTraceTitle = document.createElement("span");
+  toolTraceTitle.className = "agent-tool-trace-title";
+  toolTraceTitle.textContent = "工具调用";
+  const toolTraceMeta = document.createElement("em");
+  toolTraceMeta.className = "agent-tool-trace-meta";
+  toolTraceSummary.append(toolTraceTitle, toolTraceMeta);
+  const toolTraceBody = document.createElement("div");
+  toolTraceBody.className = "agent-tool-trace-body";
+
   const tools = document.createElement("div");
   tools.className = "agent-tools";
   for (const t of msg.tools || []) {
     tools.appendChild(toolChipEl(t));
   }
-  root.appendChild(tools);
+  toolTraceBody.appendChild(tools);
 
   const toolDetails = document.createElement("div");
   toolDetails.className = "agent-tool-details";
   for (const t of msg.tools || []) {
     if (t.args != null || t.result != null) toolDetails.appendChild(toolDetailEl(t));
   }
-  root.appendChild(toolDetails);
+  toolTraceBody.appendChild(toolDetails);
+
+  toolTrace.append(toolTraceSummary, toolTraceBody);
+  root.appendChild(toolTrace);
 
   const cardHost = document.createElement("div");
   if (msg.task) cardHost.appendChild(taskStateCardEl(msg.task));
@@ -112,7 +195,7 @@ export function buildAssistantEl(msg, callbacks = {}) {
 
   const traceHost = document.createElement("div");
   traceHost.className = "agent-trace";
-  root.appendChild(traceHost);
+  toolTraceBody.appendChild(traceHost);
 
   const chemHost = document.createElement("div");
   chemHost.className = "agent-chem-host";
@@ -121,6 +204,11 @@ export function buildAssistantEl(msg, callbacks = {}) {
   const chartHost = document.createElement("div");
   chartHost.className = "agent-chart-host";
   root.appendChild(chartHost);
+
+  const fileHost = document.createElement("div");
+  fileHost.className = "agent-file-host";
+  renderFileCards(fileHost, messageFiles(msg));
+  root.appendChild(fileHost);
 
   const budgetEl = document.createElement("div");
   budgetEl.className = "agent-context-budget";
@@ -159,7 +247,7 @@ export function buildAssistantEl(msg, callbacks = {}) {
 
   return {
     root, status, think, thinkBody, thinkMeta, thinkTitle, tools, toolDetails, text,
-    cardHost, traceHost, chemHost, chartHost, budgetEl, error, errorText, retryBtn, continueBtn,
+    cardHost, traceHost, chemHost, chartHost, fileHost, budgetEl, error, errorText, retryBtn, continueBtn, toolTrace, toolTraceTitle, toolTraceMeta,
   };
 }
 

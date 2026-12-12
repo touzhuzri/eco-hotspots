@@ -38,7 +38,7 @@ data/kb/
 
 # harness 工作区（Agent 文件操作沙箱，内容只留在本机）；仓库根 plugins/ 为用户插件安装目录（内置插件在 ai/plugins/，仍入库）
 workspace/
-plugins/
+/plugins/
 # 本地安装包、压缩包、截图参考和临时探针，不进仓库
 *.exe
 *.zip

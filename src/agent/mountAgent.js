@@ -7,7 +7,7 @@
  *   -> { focus(), refreshHealth(), openSettings() }
  * harness 版：scene/onApplyScene 参数保留兼容但不再使用（无场景卡/选中产物上下文）。
  */
-import { createAgentApi } from "./client/api.js?v=20261305";
+import { createAgentApi } from "./client/api.js?v=20261315";
 import { friendlyChatError } from "./client/errors.js";
 import { sessionTitleFrom } from "./core/format.js";
 import {
@@ -21,11 +21,12 @@ import { SessionStore, sessionWorkspaceId, wireWorkspaceId, isWorkspaceBound, NO
 import { Inspector } from "./ui/inspector.js?v=20261305";
 import { captureRect, animateExpand, animateCollapse } from "../ui/morph.js?v=20261305";
 import { ChemWorkbench } from "./ui/chem-workbench.js?v=20261305";
+import { InstrumentWorkbench } from "./ui/instrument-lab.js?v=20261320";
 import { Composer } from "./ui/composer.js";
 import { RuntimeDrawer, SettingsDrawer } from "./ui/drawers.js";
 import { renderSessionList } from "./ui/session-list.js?v=20261305";
-import { SKELETON } from "./ui/skeleton.js?v=20261305";
-import { ThreadView } from "./ui/thread-view.js?v=20261305";
+import { SKELETON } from "./ui/skeleton.js?v=20261317";
+import { ThreadView } from "./ui/thread-view.js?v=20261315";
 
 export function mountAgent(host, { scene = null, onExitToTree = null, onApplyScene = null, onThemeChange = null } = {}) {
   void scene;
@@ -79,10 +80,13 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
   const api = createAgentApi();
 
   const chatRuns = new Map();
+  const backgroundJobs = new Map();
+  const jobStreamRuns = new Map();
   const activeSession = () => store.active();
   const AGENT_THEME_LABELS = { hud: "春意盎然", paper: "暖砂", sage: "苔原", ink: "暮光", winter: "雪境", newyear: "岁序春灯" };
   let agentTheme = localStorage.getItem("eco.agent.theme.v1") || "hud";
   let chemWorkbench = null;
+  let instrumentWorkbench = null;
 
   function closeThemeMenu() {
     if (themeMenuEl) themeMenuEl.hidden = true;
@@ -96,6 +100,7 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
     document.body.dataset.agentTheme = next;
     if (agentViewEl) agentViewEl.dataset.agentTheme = next;
     chemWorkbench?.setTheme(next);
+    instrumentWorkbench?.setTheme(next);
     if (themeLabelEl) themeLabelEl.textContent = AGENT_THEME_LABELS[next];
     themeBtnEl?.setAttribute("title", "切换智能体主题（当前：" + AGENT_THEME_LABELS[next] + "）");
     themeMenuEl?.querySelectorAll("[data-theme-opt]").forEach((btn) => {
@@ -121,8 +126,193 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
     }
   }
   const activeRun = () => chatRuns.get(store.activeId) || null;
-  const isActiveStreaming = () => !!activeRun();
-  const abortActiveRun = () => activeRun()?.controller?.abort();
+  const activeJob = () => backgroundJobs.get(store.activeId) || null;
+  const isActiveStreaming = () => !!activeRun() || (!!activeJob()?.active && activeJob()?.status !== "waiting_user");
+  const abortActiveRun = () => {
+    const run = activeRun();
+    if (run?.jobId) api.cancelJob(run.jobId).catch(() => {});
+    if (run) run.cancelRequested = true;
+    run?.controller?.abort();
+  };
+
+
+  function jobProgressLabel(job) {
+    if (!job) return "";
+    if (job.status === "waiting_user") return job.waitingReason ? `等待：${String(job.waitingReason).slice(0, 24)}` : "等待授权";
+    if (job.status === "queued") return job.progress?.label ? `排队 · ${String(job.progress.label).slice(0, 24)}` : "排队中";
+    if (job.status === "running") {
+      const task = job.progress?.taskTotal ? ` ${job.progress.taskStep}/${job.progress.taskTotal}` : "";
+      const sessionCalls = job.progress?.sessionModelCalls ? ` · 会话${job.progress.sessionModelCalls}次` : "";
+      return `后台运行${task}${sessionCalls}${job.progress?.label ? ` · ${String(job.progress.label).slice(0, 26)}` : ""}`;
+    }
+    if (job.status === "completed") return "已完成";
+    if (job.status === "failed") return "失败";
+    return job.status || "";
+  }
+
+  function sidebarJobStates() {
+    const map = new Map();
+    for (const [sessionId, job] of backgroundJobs) map.set(sessionId, { ...job, progressLabel: jobProgressLabel(job) });
+    return map;
+  }
+
+  async function refreshJobs() {
+    if (typeof api.listJobs !== "function") return;
+    try {
+      const data = await api.listJobs("", true);
+      backgroundJobs.clear();
+      for (const job of data?.jobs || []) {
+        if (job?.sessionId && job.active) backgroundJobs.set(job.sessionId, job);
+      }
+      renderSessions();
+      attachActiveJobIfNeeded();
+      composer.updateSendBtn();
+    } catch (_) {}
+  }
+
+  function applyQueueEvent(msg, refs, event) {
+    if (!event || !event.type) return false;
+    if (event.jobId) {
+      msg.jobId = event.jobId;
+      msg.jobSeq = Number(event.seq || msg.jobSeq || 0);
+    }
+    if (event.seq != null) msg.jobSeq = Number(event.seq);
+    if (event.type === "job_created" && event.job) {
+      msg.jobStatus = event.job.status;
+      if (event.job.sessionId) backgroundJobs.set(event.job.sessionId, event.job);
+      renderSessions();
+      return true;
+    }
+    if (event.type === "job_state" && event.job) {
+      msg.jobStatus = event.job.status;
+      if (event.job.sessionId) backgroundJobs.set(event.job.sessionId, event.job);
+      if (event.job.status === "waiting_user") {
+        msg.statusText = event.job.waitingReason ? `等待：${String(event.job.waitingReason).slice(0, 80)}` : "等待用户授权或决策";
+        threadView.paintStatus(refs, msg.statusText);
+      } else if (event.job.status === "queued") {
+        msg.statusText = "后台排队中";
+        threadView.paintStatus(refs, msg.statusText);
+      } else if (event.job.status === "running") {
+        msg.statusText = "后台运行中…";
+        threadView.paintStatus(refs, msg.statusText);
+      }
+      renderSessions();
+      return true;
+    }
+    if (event.type === "job_checkpoint") return true;
+    if (event.type === "job_retry") {
+      msg.statusText = `连接失败，自动重试 ${event.attempt}/${event.maxAttempts}`;
+      threadView.paintStatus(refs, msg.statusText);
+      return true;
+    }
+    if (event.type === "job_stall") {
+      msg.statusText = "模型响应停滞，正在自动恢复…";
+      threadView.paintStatus(refs, msg.statusText);
+      return true;
+    }
+    if (event.type === "job_budget") {
+      msg.statusText = `额度保护：已达到 ${event.maxModelCalls} 次模型调用，已暂停自动续跑`;
+      threadView.paintStatus(refs, msg.statusText);
+      renderSessions();
+      return true;
+    }
+    if (event.type === "job_continue") {
+      msg.statusText = `任务尚未完成，自动续跑 ${event.continuation}/${event.maxContinuations}`;
+      threadView.paintStatus(refs, msg.statusText);
+      return true;
+    }
+    if (event.type === "job_resumed") {
+      msg.statusText = "从检查点继续执行…";
+      threadView.paintStatus(refs, msg.statusText);
+      return true;
+    }
+    if (event.type === "step_check") {
+      const check = event.check || {};
+      msg.lastCheck = check;
+      msg.statusText = check.ok ? "工具自检通过，继续下一步…" : "工具失败，正在自动修正…";
+      threadView.paintStatus(refs, msg.statusText);
+      return true;
+    }
+    if (event.type === "done") return true;
+    threadView.applyEvent(msg, refs, event);
+    return true;
+  }
+
+  function finishAttachedJob(session, msg, refs) {
+    const latestJob = backgroundJobs.get(session.id);
+    const waiting = latestJob?.status === "waiting_user";
+    threadView.finishRunningTools(msg, refs);
+    threadView.renderTextNow(msg, refs);
+    if (waiting) {
+      msg.statusText = latestJob.waitingReason ? `等待授权：${latestJob.waitingReason}` : "任务暂停，等待授权或补充信息";
+      refs.status.hidden = false;
+      threadView.paintStatus(refs, msg.statusText);
+    } else {
+      msg.statusText = "";
+      refs.status.hidden = true;
+      if (!msg.text.trim() && !msg.error) msg.error = "后台任务已结束，但没有返回正文。";
+      if (msg.error) {
+        refs.error.hidden = false;
+        refs.errorText.textContent = msg.error;
+        refs.retryBtn.hidden = false;
+      }
+    }
+    store.touch(session);
+    store.persist();
+    jobStreamRuns.delete(session.id);
+    renderSessions();
+    composer.updateSendBtn();
+    refreshJobs();
+  }
+
+  function attachJobToSession(sessionId, jobId) {
+    if (!jobId || jobStreamRuns.has(sessionId) || chatRuns.has(sessionId)) return false;
+    const session = store.sessions.find((item) => item.id === sessionId);
+    if (!session) return false;
+    let msg = [...(session.messages || [])].reverse().find((item) => item.role === "assistant" && item.jobId === jobId);
+    if (!msg) {
+      msg = [...(session.messages || [])].reverse().find((item) => item.role === "assistant" && !item.error && item.jobStatus !== "completed");
+    }
+    if (!msg) {
+      msg = createAssistantMessage();
+      msg.jobId = jobId;
+      session.messages.push(msg);
+    }
+    msg.jobId = jobId;
+    msg.jobStatus = "running";
+    const refs = threadView.refsFor(msg, { reuse: true });
+    threadView.attachAssistant(msg, refs);
+    const controller = new AbortController();
+    const streamRun = { sessionId, jobId, controller };
+    jobStreamRuns.set(sessionId, streamRun);
+    api.streamJobEvents(jobId, {
+      after: Number(msg.jobSeq || 0),
+      signal: controller.signal,
+      onEvent: (event) => {
+        applyQueueEvent(msg, refs, event);
+        store.persistSoon();
+      },
+    }).then(() => {
+      if (jobStreamRuns.get(sessionId) === streamRun) finishAttachedJob(session, msg, refs);
+    }).catch((error) => {
+      if (controller.signal.aborted) return;
+      if (jobStreamRuns.get(sessionId) === streamRun) {
+        msg.statusText = "连接中断，后台任务仍在继续";
+        threadView.paintStatus(refs, msg.statusText);
+        jobStreamRuns.delete(sessionId);
+        setTimeout(() => attachActiveJobIfNeeded(), 1800);
+      }
+      console.warn("[agent] job attach error", error);
+    });
+    return true;
+  }
+
+  function attachActiveJobIfNeeded() {
+    const session = activeSession();
+    const job = backgroundJobs.get(session?.id);
+    if (job?.active) attachJobToSession(session.id, job.id);
+  }
+
 
   // ── 对话线程视图 ────────────────────────────────────────
   const threadView = new ThreadView({
@@ -132,8 +322,13 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
     composerWrapEl,
     callbacks: {
       onRetry: (msg) => retryAssistant(msg),
+      onRegenerate: (msg) => retryAssistant(msg),
+      onBranch: (msg) => branchFromMessage(msg),
+      onDelete: (msg) => deleteMessageTurn(msg),
+      onEditUser: (msg, value) => editUserMessage(msg, value),
       onContinue: (msg) => continueAssistant(msg),
       onQuickAsk: (text) => quickAsk(text),
+      onOpenInstrument: (detail) => openInstrument(detail),
     },
   });
 
@@ -148,6 +343,7 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
     dropOverlayEl,
     composerEl,
     api,
+    getWorkspaceId: () => wireWorkspaceId(store.active()),
     isStreaming: isActiveStreaming,
     onSubmit: () => submit(),
     onNotice: (text) => {
@@ -216,6 +412,13 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
     onAskAgent: (text) => quickAsk(text),
   });
 
+  instrumentWorkbench = new InstrumentWorkbench({
+    rootEl: $("#instrumentDrawer"),
+    backdropEl: $("#drawerBackdrop"),
+    onAskAgent: (text) => quickAsk(text),
+  });
+  instrumentWorkbench.setTheme(agentTheme);
+
   const settingsDrawer = new SettingsDrawer({
     els: {
       provider: $("#setProvider"),
@@ -244,6 +447,12 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
   let composerNoticeTimer = null;
   let drawerOriginRect = null;
   let drawerSeq = 0;
+
+
+  async function openInstrument(detail = {}) {
+    if (chemWorkbench?.isOpen?.()) await chemWorkbench.close();
+    instrumentWorkbench?.open(null, { instrument: detail?.instrument || "uv-vis" });
+  }
 
   function drawerElement(kind) {
     if (kind === "tools") return toolsDrawerEl;
@@ -549,7 +758,8 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
       headTitleEl,
       sessions: store.sessions,
       activeId: store.activeId,
-      runningIds: new Set(chatRuns.keys()),
+      runningIds: new Set([...chatRuns.keys(), ...backgroundJobs.keys()]),
+      jobStates: sidebarJobStates(),
       onSwitch: (id, sourceEl) => switchSession(id, sourceEl),
       onDelete: (id) => deleteSession(id),
       onTogglePin: (id) => {
@@ -573,6 +783,7 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
     const originRect = captureRect(sourceEl);
     if (!store.switchTo(id)) return;
     renderSessions();
+    refreshJobs();
     threadView.renderThread(activeSession());
     syncWorkspaceUi();
     composer.updateSendBtn();
@@ -595,11 +806,11 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
   function deleteSession(id) {
     const target = store.sessions.find((x) => x.id === id);
     if (!target) return;
-    if (!window.confirm(`删除会话「${target.title || "新建会话"}」？服务端事件与会话状态也会一并清理。`)) return;
+    if (!window.confirm(`删除会话「${target.title || "新建会话"}」？该聊天的事件、状态和独立工作区文件都会永久删除。`)) return;
     chatRuns.get(id)?.controller?.abort();
     store.remove(id);
     if (typeof api.deleteSessionEvents === "function") {
-      api.deleteSessionEvents(id).catch(() => {});
+      api.deleteSessionEvents(id, { workspaceId: wireWorkspaceId(target) }).catch(() => {});
     }
     renderSessions();
     renderWorkspaceSelect();
@@ -639,7 +850,7 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
     }
     threadView.attachAssistant(msg, refs);
 
-    const run = { sessionId: session.id, msg, controller: new AbortController() };
+    const run = { sessionId: session.id, msg, controller: new AbortController(), jobId: msg.jobId || null, cancelRequested: false };
     chatRuns.set(session.id, run);
     composer.updateSendBtn();
     renderWorkspaceSelect();
@@ -656,14 +867,21 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
       await api.streamChat(payload, {
         signal: run.controller.signal,
         onEvent: (event) => {
-          threadView.applyEvent(msg, currentRefs(), event);
+          if (event?.jobId && !run.jobId) run.jobId = event.jobId;
+          if (event?.jobId) msg.jobId = event.jobId;
+          if (event?.seq != null) msg.jobSeq = Number(event.seq);
+          applyQueueEvent(msg, currentRefs(), event);
           store.persistSoon();
         },
       });
     } catch (err) {
       if (err?.name === "AbortError" || run.controller.signal.aborted) {
         msg.stopped = true;
-        if (!msg.error) msg.error = "已停止生成。";
+        if (!msg.error) msg.error = run.cancelRequested ? "任务已取消。" : "已断开当前查看连接。";
+      } else if (run.jobId) {
+        msg.statusText = "连接中断，后台任务仍在继续";
+        refreshJobs().then(() => attachActiveJobIfNeeded());
+        console.warn("[agent] stream detached, job continues", err);
       } else {
         msg.error = await friendlyChatError(err);
         console.warn("[agent]", err);
@@ -671,37 +889,44 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
     } finally {
       if (chatRuns.get(session.id) === run) chatRuns.delete(session.id);
       refs = currentRefs();
-      msg.statusText = "";
-      refs.status.hidden = true;
-      refs.status.remove();
-      // 工具若还挂着「运行中」（被停止/异常），收尾为完成态并补耗时
-      threadView.finishRunningTools(msg);
-      threadView.renderTextNow(msg, refs);
-      if (!msg.text.trim() && !msg.error) {
-        msg.error = "模型这次没有返回正文，可能是服务繁忙。点“重试”再试一次，或换个问法。";
-      }
-      if (msg.error) {
-        refs.error.hidden = false;
-        refs.errorText.textContent = msg.error;
-        refs.retryBtn.hidden = !!msg.stopped;
-        refs.continueBtn.hidden = !(msg.stopped && msg.text?.trim());
+      const jobContinues = !!(run.jobId && backgroundJobs.get(session.id)?.active && !run.cancelRequested);
+      if (!jobContinues) {
+        msg.statusText = "";
+        refs.status.hidden = true;
+        refs.status.remove();
+        threadView.finishRunningTools(msg, refs);
+        threadView.renderTextNow(msg, refs);
+        if (!msg.text.trim() && !msg.error && msg.jobStatus !== "waiting_user") {
+          msg.error = "模型这次没有返回正文，可能是服务繁忙。点“重试”再试一次，或换个问法。";
+        }
+        if (msg.error) {
+          refs.error.hidden = false;
+          refs.errorText.textContent = msg.error;
+          refs.retryBtn.hidden = !!msg.stopped;
+          refs.continueBtn.hidden = !(msg.stopped && msg.text?.trim());
+        } else {
+          refs.continueBtn.hidden = true;
+        }
       } else {
-        refs.continueBtn.hidden = true;
+        msg.statusText = "后台继续执行，切换会话不会中断";
+        threadView.paintStatus(refs, msg.statusText);
       }
       store.touch(session);
       store.persist();
       renderWorkspaceSelect();
       renderSessions();
       composer.updateSendBtn();
-      if (store.activeId === session.id) {
+      if (store.activeId === session.id && !jobContinues) {
         threadView.scrollBottom();
         inspector?.onStreamEnd();
       }
+      if (jobContinues) refreshJobs();
     }
   }
 
   async function submit() {
-    if (isActiveStreaming()) return;
+    const pausedJob = activeJob()?.status === "waiting_user" ? activeJob() : null;
+    if (isActiveStreaming() && !pausedJob) return;
     const text = inputEl.value.trim();
     const items = composer.items || [];
     const ready = items.filter((item) => item.state === "ready" && item.parsed?.ok);
@@ -718,6 +943,9 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
         parsed?.kind === "image" && parsed.dataUrl && parsed.dataUrl.length < 700000
           ? parsed.dataUrl
           : undefined,
+      path: parsed?.path,
+      bytes: parsed?.bytes,
+      mime: parsed?.mime,
     }));
     const userMsg = {
       role: "user",
@@ -736,6 +964,12 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
     composer.autosize();
     composer.clearPending();
     threadView.renderThread(session);
+    if (pausedJob) {
+      await api.resumeJob(pausedJob.id, text);
+      await refreshJobs();
+      attachJobToSession(session.id, pausedJob.id);
+      return;
+    }
     await runAssistant(parsedList);
   }
 
@@ -756,15 +990,84 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
     session.messages.splice(idx, 1);
     store.persist();
     threadView.renderThread(session);
-    runAssistant(imageAttachmentsFromUser(prev));
+    runAssistant([...imageAttachmentsFromUser(prev), ...audioAttachmentsFromUser(prev)]);
   }
 
+  function messageTurnRange(session, msg) {
+    const idx = session.messages.indexOf(msg);
+    if (idx < 0) return null;
+    let start = idx;
+    while (start >= 0 && session.messages[start]?.role !== "user") start -= 1;
+    if (start < 0) return { start: idx, end: idx + 1 };
+    let end = start + 1;
+    while (end < session.messages.length && session.messages[end]?.role !== "user") end += 1;
+    return { start, end };
+  }
+
+  function deleteMessageTurn(msg) {
+    const session = activeSession();
+    const range = messageTurnRange(session, msg);
+    if (!range) return;
+    if (!window.confirm("删除这条提问及其全部回复？")) return;
+    const run = chatRuns.get(session.id);
+    const runIndex = run?.msg ? session.messages.indexOf(run.msg) : -1;
+    if (runIndex >= range.start && runIndex < range.end) abortActiveRun();
+    session.messages.splice(range.start, range.end - range.start);
+    store.touch(session);
+    store.persist();
+    threadView.renderThread(session);
+    renderSessions();
+    composer.updateSendBtn();
+  }
+
+  function editUserMessage(msg, value) {
+    if (isActiveStreaming()) return;
+    const session = activeSession();
+    const idx = session.messages.indexOf(msg);
+    if (idx < 0 || msg.role !== "user") return;
+    const text = String(value || "").trim();
+    const files = Array.isArray(msg.files) ? msg.files : [];
+    if (!text && !files.length) return;
+    msg.text = text || "(仅附件)";
+    msg.ts = Date.now();
+    // 编辑后旧回复及其后的消息全部截断，再用新内容生成这一轮。
+    session.messages.splice(idx + 1);
+    store.touch(session);
+    store.persist();
+    threadView.renderThread(session);
+    runAssistant([...imageAttachmentsFromUser(msg), ...audioAttachmentsFromUser(msg)]);
+  }
+  function branchFromMessage(msg) {
+    if (isActiveStreaming()) return;
+    const source = activeSession();
+    const idx = source.messages.indexOf(msg);
+    if (idx < 0) return;
+    const messages = JSON.parse(JSON.stringify(source.messages.slice(0, idx + 1)));
+    for (const item of messages) {
+      if (item.role !== "assistant") continue;
+      item.statusText = "";
+      item.stopped = false;
+      item.error = null;
+      for (const tool of item.tools || []) tool.running = false;
+    }
+    const branch = store.create({ workspaceId: sessionWorkspaceId(source) });
+    branch.title = `${source.title || "会话"} · 分支`;
+    branch.messages = messages;
+    store.touch(branch);
+    store.persist();
+    renderSessions();
+    threadView.renderThread(branch);
+    renderWorkspaceSelect();
+    syncWorkspaceUi();
+    composer.updateSendBtn();
+    inspector?.render();
+  }
   function continueAssistant(msg) {
     if (isActiveStreaming()) return;
     const session = activeSession();
     if (!session.messages.includes(msg) || !msg.text?.trim()) return;
     const prev = previousUserMessage(session, msg);
-    runAssistant(imageAttachmentsFromUser(prev), { reuseMsg: msg });
+    runAssistant([...imageAttachmentsFromUser(prev), ...audioAttachmentsFromUser(prev)], { reuseMsg: msg });
   }
 
   // ── 健康状态 ────────────────────────────────────────────
@@ -812,6 +1115,15 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
     closePlusMenu();
     addDirectoryForSession();
   });
+  $("#plusMvBtn")?.addEventListener("click", () => {
+    closePlusMenu();
+    composer.setDraft(
+      "请用内置 Claude MV 制作讲解型 MV。\n" +
+      "我会给一段文字，请先自动拆段并规划时长；语音、时间戳或歌词都不是必需项。\n\n" +
+      "创作方向：\n\n" +
+      "文字稿："
+    );
+  });
   $("#plusToolsBtn")?.addEventListener("click", (event) => {
     openDrawer("tools", event.currentTarget);
     closePlusMenu();
@@ -821,8 +1133,16 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
     closePlusMenu();
   });
   const bindChemViewButton = (selector, view) => {
-    $(selector)?.addEventListener("click", (event) => {
+    $(selector)?.addEventListener("click", async (event) => {
+      if (instrumentWorkbench?.isOpen?.()) await instrumentWorkbench.close();
       chemWorkbench.open(event.currentTarget, { view });
+      closePlusMenu();
+    });
+  };
+  const bindInstrumentButton = (selector, instrument) => {
+    $(selector)?.addEventListener("click", async (event) => {
+      if (chemWorkbench?.isOpen?.()) await chemWorkbench.close();
+      instrumentWorkbench?.open(event.currentTarget, { instrument });
       closePlusMenu();
     });
   };
@@ -831,6 +1151,9 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
   bindChemViewButton("#plusIrBtn", "ir");
   bindChemViewButton("#plusFluorBtn", "fluorescence");
   bindChemViewButton("#plusNmrBtn", "nmr");
+  bindInstrumentButton("#plusUvVisLabBtn", "uv-vis");
+  bindInstrumentButton("#plusRefractometerLabBtn", "refractometer");
+  bindInstrumentButton("#plusV5100LabBtn", "v5100");
   sessionSearchEl?.addEventListener("input", () => {
     sessionQuery = sessionSearchEl.value || "";
     renderSessions();
@@ -897,6 +1220,8 @@ export function mountAgent(host, { scene = null, onExitToTree = null, onApplySce
   composer.autosize();
   composer.updateSendBtn();
   refreshHealth();
+  refreshJobs();
+  setInterval(refreshJobs, 4000);
   settingsDrawer.load();
 
   return {

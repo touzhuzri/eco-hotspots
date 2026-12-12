@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>紫外-可见分光光度计 · 标准操作</title>
+    <script type="module" crossorigin src="./assets/index-OgBD7_fO.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DKWULh4s.css">
+  </head>
+  <body>
+    <main class="app">
+      <section class="stage" aria-label="三维仪器场景">
+        <canvas id="world" aria-label="紫外-可见分光光度计三维模型"></canvas>
+        <p id="error" class="error" role="alert" hidden></p>
+        <div class="stage-caption">
+          <span>UV-Vis 教学仿真</span>
+          <span>点击仪器部件操作</span>
+        </div>
+      </section>
+
+      <aside class="panel">
+        <header class="panel-head">
+          <p class="eyebrow">分析化学 · 仪器操作</p>
+          <h1>紫外-可见分光光度计</h1>
+          <p class="lede">按标准流程完成一次 260 nm 吸光度测量。只保留正确步骤。</p>
+        </header>
+
+        <nav id="views" class="view-row" aria-label="视角"></nav>
+
+        <section class="card current-card">
+          <div class="current-top">
+            <span>当前步骤</span>
+            <strong id="stepCounter">1 / 18</strong>
+          </div>
+          <div class="progress"><span id="progressBar"></span></div>
+          <h2 id="stepTitle">打开仪器电源</h2>
+          <p id="stepInstruction">接通电源，打开仪器开关。</p>
+          <p id="hint" class="hint" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="card controls-card">
+          <div class="card-title-row">
+            <p class="eyebrow">仪器控制</p>
+            <span class="mode-badge">光度测量</span>
+          </div>
+          <label class="field" for="wavelength">
+            <span>目标波长 <output id="wavelengthValue">200 nm</output></span>
+            <input id="wavelength" type="range" min="200" max="400" step="20" value="200" />
+          </label>
+          <div class="button-row">
+            <button id="powerBtn" type="button">打开电源</button>
+            <button id="lidBtn" type="button">打开样品室</button>
+          </div>
+          <div class="button-row">
+            <button id="blankBtn" type="button">Auto Zero</button>
+            <button id="measureBtn" type="button">测量</button>
+          </div>
+          <p class="micro">也可以直接点击 3D 仪器上的电源、旋钮、样品室和按钮。</p>
+        </section>
+
+        <section class="card result-card">
+          <div class="card-title-row">
+            <p class="eyebrow">测量结果</p>
+            <span id="resultState" class="mode-badge">待机</span>
+          </div>
+          <div class="result-grid">
+            <div><span>吸光度 A</span><strong id="absorbance">—</strong></div>
+            <div><span>透光率 T</span><strong id="transmittance">—</strong></div>
+          </div>
+          <p id="resultNote" class="micro">空白校零后显示 0.000 A。</p>
+        </section>
+
+        <section class="card steps-card">
+          <p class="eyebrow">标准流程</p>
+          <div id="stepList" class="step-list"></div>
+        </section>
+
+        <section id="cleanupCard" class="card cleanup-card" hidden>
+          <p class="eyebrow">关机与整理</p>
+          <label><input type="checkbox" data-cleanup="0" /> 清洗比色皿并晾干归盒</label>
+          <label><input type="checkbox" data-cleanup="1" /> 清理样品室</label>
+          <label><input type="checkbox" data-cleanup="2" /> 关闭软件</label>
+          <label><input type="checkbox" data-cleanup="3" /> 拔掉电源插头</label>
+          <label><input type="checkbox" data-cleanup="4" /> 放干燥剂并盖防尘罩</label>
+          <button id="cleanupDone" type="button" disabled>完成整理</button>
+        </section>
+
+        <button id="reset" class="reset" type="button">重新开始</button>
+      </aside>
+    </main>
+      <script src="../bridge.js?v=20261319" defer></script>
+  </body>
+</html>

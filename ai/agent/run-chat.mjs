@@ -15,7 +15,7 @@ function lastUser(messages) {
   return [...messages].reverse().find((m) => m.role === "user");
 }
 
-export async function runChat({ emit, body, configStore, provider, loop, workspace, plugins = null, skills = null, sessionStates = null, sessionEvents = null, signal }) {
+export async function runChat({ emit, body, configStore, provider, loop, workspace, plugins = null, skills = null, sessionStates = null, sessionEvents = null, signal, onCheckpoint = null }) {
   const maxToolRounds = loop.maxToolRounds;
   const sessionId = body?.sessionId ? String(body.sessionId) : null;
   const workspaceId = body?.workspaceId ? String(body.workspaceId) : null;
@@ -24,14 +24,24 @@ export async function runChat({ emit, body, configStore, provider, loop, workspa
   const activeProject = typeof workspace.currentProject === "function" ? workspace.currentProject() : null;
   const effectiveProject = project || activeProject;
   // 会话状态跨请求保留（todo/memory/task）；无 sessionId 时用临时状态
+  const resume = body?.resumeCheckpoint && typeof body.resumeCheckpoint === "object"
+    ? body.resumeCheckpoint
+    : null;
   const persistedState = sessionId && sessionStates ? sessionStates.get(sessionId) : null;
-  const state = persistedState
+  const restoredState = resume?.state && typeof resume.state === "object" ? resume.state : persistedState;
+  const state = restoredState
     ? {
-        todo: Array.isArray(persistedState.todo) ? persistedState.todo : [],
-        memory: persistedState.memory && typeof persistedState.memory === "object" ? persistedState.memory : {},
-        task: persistedState.task || null,
+        todo: Array.isArray(restoredState.todo) ? restoredState.todo : [],
+        memory: restoredState.memory && typeof restoredState.memory === "object" ? restoredState.memory : {},
+        task: restoredState.task || null,
+        workflow: restoredState.workflow && typeof restoredState.workflow === "object" ? restoredState.workflow : null,
+        workspacePartition: restoredState.workspacePartition && typeof restoredState.workspacePartition === "object" ? restoredState.workspacePartition : null,
+        counters: restoredState.counters && typeof restoredState.counters === "object" ? restoredState.counters : null,
       }
-    : { todo: [], memory: {}, task: null };
+    : { todo: [], memory: {}, task: null, workflow: null, workspacePartition: null, counters: null };
+if (!state.workflow && state.task?.state && /(?:Claude\s*MV|讲解型\s*MV|讲解视频|酯化反应)/i.test(String(state.task.goal || ""))) {
+    state.workflow = { id: "claude-mv", stage: "build", project: "", inspections: 0, skillReads: 0, verifyCalls: 0, writes: 0, renders: 0, recovered: true, startedAt: new Date().toISOString() };
+  }
   const runContext = createRunContext({ workspace, workspaceId: effectiveProject?.id || workspaceId, sessionId, state });
   const skillCatalog = skills && typeof skills.discover === "function" ? skills.discover(runContext.workspaceRoot) : [];
   // 会话挂接到项目账目（DSH attachSession 语义），状态在工具执行后回写跨请求保留
@@ -85,14 +95,29 @@ export async function runChat({ emit, body, configStore, provider, loop, workspa
     skills: skillCatalog,
     task: state.task || null,
     workingSet,
+    workflow: state.workflow,
   });
-  const messages = [{ role: "system", content: system }, ...preGoverned.messages];
+  const restoredMessages = Array.isArray(resume?.messages)
+    ? resume.messages.filter((message) => message && message.role !== "system")
+    : null;
+  const messages = [{ role: "system", content: system }, ...(restoredMessages || preGoverned.messages)];
 
+  if (resume && body?.autoContinue && !body?.resumeInput) {
+    messages.push({
+      role: "user",
+      content: "【后台自动续跑】任务检查点仍在进行中。请从当前步骤继续调用工具推进，不要等待用户再次发送提示词，也不要把中间状态当作完成；完成前先核对完成判据和验证证据。",
+    });
+  } else if (resume && body?.resumeInput) {
+    messages.push({
+      role: "user",
+      content: `【用户恢复任务】${String(body.resumeInput).slice(0, 8000)}`,
+    });
+  }
   const lastUserText = String(lastUser(messages)?.content || "");
 
   // 附件正文：作为本轮用户消息的补充资料，而不是单独一轮对话
   const attachments = Array.isArray(body?.attachments) ? body.attachments.slice(0, 4) : [];
-  if (attachments.length) {
+  if (attachments.length && !restoredMessages) {
     const parts = [];
     let total = 0;
     for (const a of attachments) {
@@ -120,10 +145,19 @@ export async function runChat({ emit, body, configStore, provider, loop, workspa
     }
   }
 
+  const audioFiles = Array.isArray(body?.audioFiles) ? body.audioFiles.slice(0, 4) : [];
+  if (audioFiles.length && !restoredMessages) {
+    const lines = audioFiles.map((file) => `- ${String(file?.name || "语音").slice(0, 120)}：${String(file?.path || "")}${file?.bytes ? `（${Math.round(Number(file.bytes) / 1024)} KB）` : ""}`);
+    const audioNote = `\n\n【本轮语音/音频文件（已保存到工作区）】\n${lines.join("\n")}\n制作 MV、讲解视频或配音配画时，直接把上述 path 传给 mv_prepare 的 audioPath。语音 + 时间戳是主输入，不要要求歌词或 LRC。`;
+    const user = lastUser(messages);
+    if (user) user.content += audioNote;
+    else messages.push({ role: "user", content: audioNote });
+  }
+
   // 图片：可选视觉模型只负责看图，描述随本轮问题一并交给主模型
   const images = normalizeImages(body?.images);
   let imageNote = "";
-  if (images.length) {
+  if (images.length && !restoredMessages) {
     if (!configStore.visionReady()) {
       emit({
         type: "error",
@@ -223,9 +257,26 @@ export async function runChat({ emit, body, configStore, provider, loop, workspa
     state,
     signal,
     onNoToolCalls,
+    onCheckpoint: async (snapshot) => {
+      persistState();
+      await onCheckpoint?.({
+        ...snapshot,
+        messages: snapshot?.messages || messages,
+        state: snapshot?.state || state,
+      });
+    },
     runContext,
   });
   persistState();
+
+  await onCheckpoint?.({
+    messages,
+    state,
+    round: result.toolRounds ?? 0,
+    task: result.task || state.task || null,
+    final: true,
+    endReason: result.endReason || "completed",
+  });
 
   if (result.endReason === "max-tool-rounds") {
     emit({ type: "status", text: `工具已调用 ${maxToolRounds} 轮，正在整理最终回答…` });
@@ -245,15 +296,24 @@ export async function runChat({ emit, body, configStore, provider, loop, workspa
     return { endReason: "completed", messages };
   }
 
+if (result.endReason === "session-budget") {
+    emit({
+      type: "status",
+      text: `当前聊天已达到会话模型调用硬上限 ${state.counters?.modelCalls || 0} 次，已停止继续调用。请新建聊天继续。`,
+    });
+    persistState();
+    logEvent("chat.budget_stopped", { counters: state.counters || null });
+    return { endReason: "session-budget", messages };
+  }
   if (result.endReason === "task-incomplete") {
     const task = result.task;
     emit({
-      type: "error",
-      message: `任务未完成（${task?.state || "running"}：${task?.goal || ""}）。自动续跑预算已用完，任务状态已按会话保留；继续发送消息将从当前步骤接着做，或在对话里说明改走阻塞/失败。`,
+      type: "status",
+      text: `任务仍在${task?.state || "running"}（${task?.goal || "未命名任务"}），后台队列将从检查点自动续跑。`,
     });
     persistState();
-    logEvent("chat.completed", { endReason: "task-incomplete" });
-    return { endReason: "completed", messages };
+    logEvent("chat.continued", { endReason: "task-incomplete", task: task || null });
+    return { endReason: "task-incomplete", task, messages };
   }
 
   logEvent("chat.completed", { endReason: result.endReason || "completed" });

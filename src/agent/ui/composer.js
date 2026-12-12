@@ -21,6 +21,7 @@ export class Composer {
     onSubmit,
     onInput,
     onNotice,
+    getWorkspaceId,
   }) {
     this.host = host;
     this.inputEl = inputEl;
@@ -34,6 +35,7 @@ export class Composer {
     this.onSubmit = onSubmit;
     this.onInput = onInput;
     this.onNotice = onNotice;
+    this.getWorkspaceId = getWorkspaceId || (() => "");
     this.items = [];
     this.seq = 0;
     this.bind(attachBtnEl);
@@ -126,6 +128,11 @@ export class Composer {
         status.textContent = "解析失败";
         status.classList.add("is-error");
         status.title = parsed?.error || "解析失败";
+      } else if (parsed.kind === "audio") {
+        const audioBytes = Number(parsed.bytes || item.file.size || 0);
+        status.textContent = `语音就绪 · ${audioBytes ? `${(audioBytes / 1024 / 1024).toFixed(1)} MB` : parsed.mime || "audio"}`;
+        status.classList.add("is-ok");
+        status.title = parsed.path ? `工作区路径：${parsed.path}` : "语音/音频已就绪";
       } else if (parsed.kind === "image" && parsed.dataUrl) {
         status.textContent = parsed.compressed ? "图片就绪 · 已压缩" : "图片就绪";
         status.classList.add("is-ok");
@@ -187,6 +194,13 @@ export class Composer {
     this.host.appendChild(viewer);
   }
 
+  setDraft(text) {
+    this.inputEl.value = String(text || "");
+    this.autosize();
+    this.updateSendBtn();
+    this.inputEl.focus();
+  }
+
   clearPending() {
     this.items = [];
     if (this.fileInputEl) this.fileInputEl.value = "";
@@ -202,7 +216,7 @@ export class Composer {
 
   async parseItem(item) {
     try {
-      const parsed = await parseFile(item.file, (body) => this.api.parseFileRemote(body));
+      const parsed = await parseFile(item.file, (body) => this.api.parseFileRemote({ ...body, workspaceId: this.getWorkspaceId() }));
       if (!this.items.includes(item)) return;
       item.parsed = parsed;
       item.state = parsed.ok ? "ready" : "error";

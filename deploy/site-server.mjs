@@ -96,8 +96,10 @@ function proxyApi(req, res, urlObj) {
     (pres) => {
       res.writeHead(pres.statusCode || 502, pres.headers);
       pres.pipe(res);
+      pres.on("close", () => { if (!res.writableEnded) res.end(); });
     }
   );
+  preq.on("timeout", () => preq.destroy(new Error("upstream timeout")));
   preq.on("error", () => {
     if (!res.headersSent) {
       send(
@@ -110,6 +112,7 @@ function proxyApi(req, res, urlObj) {
     } else res.destroy();
   });
   req.pipe(preq);
+  res.on("close", () => { if (!preq.destroyed) preq.destroy(); });
 }
 
 const server = createServer((req, res) => {

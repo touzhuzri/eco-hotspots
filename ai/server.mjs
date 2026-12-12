@@ -10,7 +10,7 @@ import { createRuntime } from "./agent/runtime.mjs";
 import { createRequestHandler } from "./agent/http.mjs";
 
 const runtime = await createRuntime();
-const { configStore, workspace } = runtime;
+const { configStore, workspace, jobs } = runtime;
 
 const PORT = Number(process.env.AI_PORT || 8790);
 const HOST = process.env.AI_HOST || "127.0.0.1";
@@ -31,6 +31,7 @@ server.listen(PORT, HOST, () => {
 
 function shutdown(sig) {
   console.log(`[agent] ${sig}, closing`);
+  jobs?.stop?.();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500).unref();
 }

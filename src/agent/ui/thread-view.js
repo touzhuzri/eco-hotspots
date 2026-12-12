@@ -10,7 +10,8 @@ import { toolSummary } from "../core/catalog.js";
 import { paintToolChip, taskStateCardEl, todoCardEl, toolChipEl, toolDetailEl } from "./cards.js";
 import { renderSimilarList, renderPaperCards } from "./chem-workbench.js?v=20261305";
 import { renderChartCard } from "./charts.js?v=20261305";
-import { buildAssistantEl, buildUserEl, renderEmpty } from "./messages.js?v=20261305";
+import { renderFileCards } from "./artifacts.js?v=20261315";
+import { buildAssistantEl, buildUserEl, renderEmpty } from "./messages.js?v=20261315";
 
 export class ThreadView {
   constructor({ threadEl, threadInnerEl, jumpBtnEl, composerWrapEl, callbacks = {} }) {
@@ -30,12 +31,23 @@ export class ThreadView {
   assistantCallbacks() {
     return {
       onRetry: (m) => this.callbacks.onRetry?.(m),
+      onRegenerate: (m) => this.callbacks.onRegenerate?.(m),
+      onBranch: (m) => this.callbacks.onBranch?.(m),
+      onDelete: (m) => this.callbacks.onDelete?.(m),
       onContinue: (m) => this.callbacks.onContinue?.(m),
+    };
+  }
+
+  userCallbacks() {
+    return {
+      onEdit: (m, text) => this.callbacks.onEditUser?.(m, text),
+      onDelete: (m) => this.callbacks.onDelete?.(m),
     };
   }
 
   buildAssistant(msg) {
     const built = buildAssistantEl(msg, this.assistantCallbacks());
+    this.updateToolTrace(msg, built);
     if (msg.chartSpec && built.chartHost) renderChartCard(built.chartHost, msg.chartSpec);
     const chips = [...built.tools.children];
     (msg.tools || []).forEach((tool, index) => {
@@ -98,7 +110,7 @@ export class ThreadView {
       return;
     }
     for (const m of session.messages) {
-      if (m.role === "user") this.threadInnerEl.appendChild(buildUserEl(m));
+      if (m.role === "user") this.threadInnerEl.appendChild(buildUserEl(m, this.userCallbacks()));
       else {
         const built = this.buildAssistant(m);
         this.refsByMessage.set(m, built);
@@ -139,6 +151,50 @@ export class ThreadView {
       this.rafId = null;
       this.renderTextNow(msg, refs);
     });
+  }
+
+
+  paintInstrumentCard(msg, refs) {
+    if (!refs.chemHost) return;
+    const event = msg.instrumentSim;
+    if (!event) return;
+    let host = refs.chemHost.querySelector("[data-instrument-sim]");
+    if (!host) {
+      host = document.createElement("div");
+      host.dataset.instrumentSim = "1";
+      refs.chemHost.appendChild(host);
+    }
+    host.replaceChildren();
+    const card = document.createElement("div");
+    card.className = "agent-instrument-card";
+    const kicker = document.createElement("div");
+    kicker.className = "agent-chem-sec-head";
+    kicker.textContent = "模拟仪器插件";
+    const title = document.createElement("b");
+    title.className = "agent-instrument-card-title";
+    title.textContent = event.title || "模拟仪器";
+    const sub = document.createElement("p");
+    sub.className = "agent-instrument-card-sub";
+    sub.textContent = event.subtitle || "本地三维教学仿真";
+    const expected = document.createElement("p");
+    expected.className = "agent-instrument-card-expected";
+    expected.textContent = event.expected || "操作步骤与读数会实时同步。";
+    const actions = document.createElement("div");
+    actions.className = "agent-instrument-card-actions";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "agent-setting-btn is-primary";
+    open.textContent = "打开仪器工作台";
+    open.addEventListener("click", () => this.callbacks.onOpenInstrument?.({ instrument: event.instrument }));
+    const external = document.createElement("a");
+    external.className = "agent-setting-btn";
+    external.href = event.src || "#";
+    external.target = "_blank";
+    external.rel = "noopener";
+    external.textContent = "新标签页";
+    actions.append(open, external);
+    card.append(kicker, title, sub, expected, actions);
+    host.appendChild(card);
   }
 
   paintChemCard(msg, refs) {
@@ -238,6 +294,10 @@ export class ThreadView {
       msg.task = event.task || null;
       refs.cardHost.innerHTML = "";
       refs.cardHost.appendChild(taskStateCardEl(msg.task));
+    } else if (event.type === "instrument_simulator") {
+      msg.instrumentSim = { ...event };
+      this.paintInstrumentCard(msg, refs);
+      if (event.autoOpen) this.callbacks.onOpenInstrument?.({ instrument: event.instrument });
     } else if (event.type === "chem_card") {
       msg.chemCard = event.card || null;
       this.paintChemCard(msg, refs);
@@ -253,6 +313,20 @@ export class ThreadView {
     } else if (event.type === "chart") {
       msg.chartSpec = event.spec || null;
       if (refs.chartHost) renderChartCard(refs.chartHost, msg.chartSpec);
+    } else if (event.type === "file" && event.file) {
+      msg.files = Array.isArray(msg.files) ? msg.files : [];
+      const key = event.file.id || `${event.file.path}:${event.file.size}`;
+      if (!msg.files.some((item) => (item?.id || `${item?.path}:${item?.size}`) === key)) msg.files.push(event.file);
+      renderFileCards(refs.fileHost, msg.files);
+    } else if (event.type === "session_budget") {
+      msg.sessionBudget = event;
+      if (refs.budgetEl) {
+        refs.budgetEl.hidden = false;
+        refs.budgetEl.textContent = `会话累计 · 模型 ${event.modelCalls || 0}/${event.hardLimit || "?"} · 工具 ${event.toolCalls || 0}/${event.toolHardLimit || "?"}`;
+      }
+      if (event.level === "soft") this.paintStatus(refs, "调用次数偏多，继续但已软提醒模型…");
+    } else if (event.type === "guard_warning") {
+      this.paintStatus(refs, "检测到重复动作，已软提醒模型，不中断当前任务…");
     } else if (event.type === "context_budget") {
       msg.contextBudget = event;
       if (refs.budgetEl) {
@@ -268,6 +342,20 @@ export class ThreadView {
     }
   }
 
+  updateToolTrace(msg, refs) {
+    if (!refs?.toolTrace) return;
+    const tools = Array.isArray(msg?.tools) ? msg.tools : [];
+    const running = tools.filter((tool) => tool.running).length;
+    const duration = tools.reduce((sum, tool) => sum + (Number(tool.durationMs) || 0), 0);
+    refs.toolTrace.hidden = tools.length === 0;
+    if (refs.toolTraceTitle) refs.toolTraceTitle.textContent = running ? "工具调用进行中" : "工具调用";
+    if (refs.toolTraceMeta) {
+      const durationText = duration >= 1000 ? `${(duration / 1000).toFixed(duration >= 10000 ? 0 : 1)}s` : duration ? `${Math.round(duration)}ms` : "";
+      refs.toolTraceMeta.textContent = tools.length
+        ? `${tools.length} 项${running ? ` · ${running} 运行中` : durationText ? ` · ${durationText}` : " · 已折叠"}`
+        : "";
+    }
+  }
   startTool(msg, refs, name) {
     const tool = { name: name || "tool", summary: "", running: true, args: null, result: null };
     msg.tools.push(tool);
@@ -275,6 +363,7 @@ export class ThreadView {
     this.toolChips.set(tool, chip);
     this.toolStarts.set(tool, Date.now());
     refs.tools.appendChild(chip);
+    this.updateToolTrace(msg, refs);
     if (this.stickBottom) this.scrollBottom(true);
     return tool;
   }
@@ -299,6 +388,7 @@ export class ThreadView {
       refs.tools.appendChild(chip);
     } else paintToolChip(chip, tool);
     this.toolStarts.delete(tool);
+    this.updateToolTrace(msg, refs);
     // 追加参数/结果展开行
     if (refs.toolDetails) refs.toolDetails.appendChild(toolDetailEl(tool));
     // 任务清单投影：单卡替换（task_state 事件优先；无任务投影时回退旧 todo 卡）
@@ -325,7 +415,7 @@ export class ThreadView {
     return tool;
   }
 
-  finishRunningTools(msg) {
+  finishRunningTools(msg, refs) {
     for (const t of msg.tools || []) {
       if (t.running) {
         t.running = false;
@@ -335,5 +425,6 @@ export class ThreadView {
         if (chip) paintToolChip(chip, t);
       }
     }
+    this.updateToolTrace(msg, refs);
   }
 }

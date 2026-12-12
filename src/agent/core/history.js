@@ -14,6 +14,7 @@ export function createAssistantMessage() {
     task: null,
     contextBudget: null,
     chartSpec: null,
+    files: [],
     error: null,
     stopped: false,
     statusText: "正在连接模型…",
@@ -25,7 +26,9 @@ export function buildHistory(session, opts = {}) {
   for (const m of session.messages) {
     if (m.role === "user") {
       const files = userFiles(m);
-      const fileNote = files.length ? `\n[本轮附件：${files.map((f) => f.name || "附件").join("、")}]` : "";
+      const fileNote = files.length
+        ? `\n[本轮附件：${files.map((f) => `${f.name || "附件"}${f.path ? `（工作区路径：${f.path}）` : ""}`).join("、")}]`
+        : "";
       out.push({ role: "user", content: `${m.text || ""}${fileNote}`.trim() });
     } else if (m.role === "assistant" && m.text?.trim()) {
       if (m === opts.continueMsg) {
@@ -58,6 +61,19 @@ export function userFiles(userMsg) {
 }
 
 /** 重试/继续时复用上一条用户消息的图片附件。 */
+export function audioAttachmentsFromUser(userMsg) {
+  return userFiles(userMsg)
+    .filter((file) => file?.kind === "audio" && file.path)
+    .map((file) => ({
+      ok: true,
+      kind: "audio",
+      name: file.name,
+      type: file.type,
+      path: file.path,
+      bytes: file.bytes,
+    }));
+}
+
 export function imageAttachmentsFromUser(userMsg) {
   return userFiles(userMsg)
     .filter((file) => file?.kind === "image" && file.dataUrl)
@@ -82,8 +98,17 @@ export function attachmentPayload(parsedList) {
       type: parsed.type || "",
       dataUrl: parsed.dataUrl,
     }));
+  const audioFiles = list
+    .filter((parsed) => parsed.kind === "audio" && parsed.path)
+    .map((parsed) => ({
+      name: parsed.name || "语音",
+      kind: "audio",
+      type: parsed.type || "audio/*",
+      path: parsed.path,
+      bytes: parsed.bytes,
+    }));
   const attachments = list
-    .filter((parsed) => parsed.kind !== "image" && parsed.text)
+    .filter((parsed) => parsed.kind !== "image" && parsed.kind !== "audio" && parsed.text)
     .map((parsed) => ({
       name: parsed.name || "附件",
       kind: parsed.kind,
@@ -93,5 +118,6 @@ export function attachmentPayload(parsedList) {
   return {
     ...(images.length ? { images } : {}),
     ...(attachments.length ? { attachments } : {}),
+    ...(audioFiles.length ? { audioFiles } : {}),
   };
 }

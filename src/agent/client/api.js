@@ -2,7 +2,7 @@
  * /api/ai/* 客户端：健康检查、配置、测试、文件解析与聊天流。
  * 密钥只在服务端，本层不接触任何 Key。
  */
-import { streamChat } from "./sse.js";
+import { streamChat, streamJobEvents } from "./sse.js";
 
 async function requestJson(url, options = {}) {
   const res = await fetch(url, options);
@@ -24,6 +24,22 @@ function jsonPost(body) {
 export function createAgentApi() {
   return {
     streamChat,
+    streamJobEvents,
+
+    listJobs(sessionId = "", all = false) {
+      const query = new URLSearchParams();
+      if (sessionId) query.set("sessionId", sessionId);
+      if (all) query.set("all", "1");
+      return requestJson(`/api/ai/jobs?${query.toString()}`, { cache: "no-store" });
+    },
+
+    cancelJob(jobId) {
+      return requestJson(`/api/ai/jobs/${encodeURIComponent(jobId)}/cancel`, jsonPost({}));
+    },
+
+    resumeJob(jobId, input = "") {
+      return requestJson(`/api/ai/jobs/${encodeURIComponent(jobId)}/resume`, jsonPost({ input }));
+    },
 
     health() {
       return requestJson("/api/ai/health", { cache: "no-store" });
@@ -45,8 +61,8 @@ export function createAgentApi() {
       return requestJson("/api/ai/vision-test", jsonPost({ dataUrl }));
     },
 
-    parseFileRemote({ name, type, data }) {
-      return requestJson("/api/ai/file", jsonPost({ name, type, data }));
+    parseFileRemote({ name, type, data, workspaceId }) {
+      return requestJson("/api/ai/file", jsonPost({ name, type, data, workspaceId }));
     },
 
     // ── 插件管理 ──────────────────────────────────────────
@@ -139,8 +155,9 @@ export function createAgentApi() {
       return requestJson(`/api/ai/session-events/rebuild?${qs.toString()}`, { cache: "no-store" });
     },
 
-    deleteSessionEvents(sessionId) {
+    deleteSessionEvents(sessionId, { workspaceId = "" } = {}) {
       const qs = new URLSearchParams({ sessionId: String(sessionId || "") });
+      if (workspaceId) qs.set("workspaceId", String(workspaceId));
       return requestJson(`/api/ai/session-events?${qs.toString()}`, { method: "DELETE" });
     },
 

@@ -39,6 +39,12 @@ function extOf(name) {
   return m ? m[1].toLowerCase() : "";
 }
 
+const AUDIO_EXT = new Set(["mp3", "wav", "m4a", "aac", "ogg", "opus", "flac", "webm"]);
+
+export function isAudioFile(name, mime) {
+  return String(mime || "").toLowerCase().startsWith("audio/") || AUDIO_EXT.has(extOf(name));
+}
+
 function decodeText(buf) {
   if (!buf?.length) return "";
   // UTF-8 BOM

@@ -374,6 +374,24 @@ export class WorkspaceService {
     };
   }
 
+/** 文件元数据（供下载/视频 Range 流式读取，不把大文件载入内存）。 */
+  fileInfo(inputPath, opts = {}) {
+    const r = this.resolveInside(inputPath, opts);
+    if (!r.ok) return r;
+    const display = this.displayPath(r.abs, opts).replace(/\\/g, "/");
+    if (!existsSync(r.abs)) return { ok: false, error: `文件不存在：${display}` };
+    const st = statSync(r.abs);
+    if (!st.isFile()) return { ok: false, error: `不是文件：${display}` };
+    return {
+      ok: true,
+      abs: r.abs,
+      root: r.root,
+      path: display,
+      name: r.abs.split(/[\\/]/).pop() || "file",
+      size: st.size,
+      mtimeMs: st.mtimeMs,
+    };
+  }
   read(inputPath, opts = {}) {
     const r = this.resolveInside(inputPath, opts);
     if (!r.ok) return r;

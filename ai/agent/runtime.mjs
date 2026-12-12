@@ -14,12 +14,15 @@ import { createPluginManager } from "../core/plugin-manager.mjs";
 import { createSessionStateStore } from "../core/session-state.mjs";
 import { createPluginManagerTools } from "../tools/plugin-manager.mjs";
 import { createSkillTools } from "../tools/skills.mjs";
+import { createMvTools } from "../tools/mv.mjs";
 import { createClaudeSkillService } from "../core/claude-skills.mjs";
 import { PermissionPolicy, normalizePermissionPreset } from "../core/permissions.mjs";
 import { buildToolRegistry } from "../tools/build.mjs";
 import { installConsoleLogger } from "./logger.mjs";
 import { clampTokenBudget, clampRecentMessages } from "../core/context-budget.mjs";
 import { createSessionEventLog } from "../core/session-events.mjs";
+import { createChatJobQueue } from "../core/job-queue.mjs";
+import { runChat } from "./run-chat.mjs";
 import { ChemService } from "../data/chem.mjs";
 import { SpectrumService } from "../data/spectrum.mjs";
 
@@ -27,13 +30,13 @@ const AI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = join(AI_DIR, "..");
 
 export function clampToolRounds(value) {
-  const n = Number(value ?? 16);
-  return Number.isFinite(n) ? Math.max(1, Math.min(50, Math.round(n))) : 16;
+  const n = Number(value ?? 10);
+  return Number.isFinite(n) ? Math.max(1, Math.min(50, Math.round(n))) : 10;
 }
 
 export function clampAutoContinue(value) {
-  const n = Number(value ?? 3);
-  return Number.isFinite(n) ? Math.max(0, Math.min(10, Math.round(n))) : 3;
+  const n = Number(value ?? 1);
+  return Number.isFinite(n) ? Math.max(0, Math.min(10, Math.round(n))) : 1;
 }
 
 export async function createRuntime(env = process.env) {
@@ -70,10 +73,11 @@ export async function createRuntime(env = process.env) {
   // 光谱服务（离线本地计算）：ml-spectra-processing + ml-gsd
   const spectrum = new SpectrumService();
   // Claude Code skill 兼容层：识别 SKILL.md + template + scripts，不要求 harness.plugin.json
-  const skills = createClaudeSkillService();
+  const skills = createClaudeSkillService({ builtinRoot: join(AI_DIR, "skills") });
 
   const registry = buildToolRegistry({ workspace, chem, spectrum });
   registry.include(createSkillTools({ skills }));
+  registry.include(createMvTools({ skills }));
 
   // 插件管理器：内置插件 ai/plugins/（不可删），用户插件 <仓库>/plugins/（可装可删）；
   // 启停状态持久化到 .run/plugins.json，loadEnabled 在返回前完成启用插件的激活。
@@ -97,11 +101,44 @@ export async function createRuntime(env = process.env) {
     provider,
     registry,
     permissions,
-    maxToolRounds: clampToolRounds(env.AI_MAX_TOOL_ROUNDS || 16),
-    maxAutoContinue: clampAutoContinue(env.AI_MAX_AUTO_CONTINUE || 3),
+    maxToolRounds: clampToolRounds(env.AI_MAX_TOOL_ROUNDS || 10),
+    maxAutoContinue: clampAutoContinue(env.AI_MAX_AUTO_CONTINUE || 1),
+    maxRepeatedToolCalls: Number(env.AI_MAX_REPEATED_TOOL_CALLS || 5),
+    warnRepeatedToolCalls: Number(env.AI_WARN_REPEATED_TOOL_CALLS || 2),
+    sessionSoftModelCalls: Number(env.AI_SESSION_SOFT_MODEL_CALLS || 40),
+    sessionHardModelCalls: Number(env.AI_SESSION_HARD_MODEL_CALLS || 80),
+    sessionSoftToolCalls: Number(env.AI_SESSION_SOFT_TOOL_CALLS || 100),
+    sessionHardToolCalls: Number(env.AI_SESSION_HARD_TOOL_CALLS || 300),
     contextBudget: clampTokenBudget(env.AI_CONTEXT_TOKEN_BUDGET || 32000),
     recentMessages: clampRecentMessages(env.AI_CONTEXT_RECENT_MESSAGES || 12),
   });
+
+  const jobs = createChatJobQueue({
+    root: join(ROOT, ".run", "chat-jobs"),
+    concurrency: Number(env.AI_JOB_CONCURRENCY || 2),
+    maxAttempts: Number(env.AI_JOB_MAX_ATTEMPTS || 3),
+    stallMs: Number(env.AI_JOB_STALL_MS || 180000),
+    maxContinuations: Number(env.AI_JOB_MAX_CONTINUATIONS || 4),
+    continuationDelayMs: Number(env.AI_JOB_CONTINUATION_DELAY_MS || 800),
+    maxModelCalls: Number(env.AI_JOB_MAX_MODEL_CALLS || 0),
+    maxNoProgressContinuations: Number(env.AI_JOB_MAX_NO_PROGRESS || 2),
+    runner: async ({ job, body, emit, checkpoint, signal }) =>
+      runChat({
+        emit,
+        body,
+        configStore,
+        provider,
+        loop,
+        workspace,
+        plugins,
+        skills,
+        sessionStates,
+        sessionEvents,
+        signal,
+        onCheckpoint: checkpoint,
+      }),
+  });
+  jobs.start();
 
   return {
     root: ROOT,
@@ -120,8 +157,19 @@ export async function createRuntime(env = process.env) {
     permissions,
     permissionPreset,
     loop,
+    jobs,
     maxToolRounds: loop.maxToolRounds,
     maxAutoContinue: loop.maxAutoContinue,
+    maxRepeatedToolCalls: loop.maxRepeatedToolCalls,
+    warnRepeatedToolCalls: loop.warnRepeatedToolCalls,
+    sessionSoftModelCalls: loop.sessionSoftModelCalls,
+    sessionHardModelCalls: loop.sessionHardModelCalls,
+    sessionSoftToolCalls: loop.sessionSoftToolCalls,
+    sessionHardToolCalls: loop.sessionHardToolCalls,
+    maxJobContinuations: jobs.maxContinuations,
+    maxJobModelCalls: jobs.maxModelCalls,
+    maxJobNoProgress: jobs.maxNoProgressContinuations,
+    jobContinuationDelayMs: jobs.continuationDelayMs,
     contextBudget: loop.contextBudget,
     contextRecentMessages: loop.recentMessages,
   };

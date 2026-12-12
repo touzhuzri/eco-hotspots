@@ -10,7 +10,7 @@ import { mountExploreRail } from "./ui/ExploreRail.js";
 import { mountBottomDock } from "./ui/BottomDock.js";
 import { mountIdleIntro } from "./ui/IdleIntro.js";
 import { mountHandGestures } from "./ui/HandGestures.js";
-import { mountAgent } from "./agent/mountAgent.js?v=20261305";
+import { mountAgent } from "./agent/mountAgent.js?v=20261320";
 import { captureRect, animateExpand, animateCollapse } from "./ui/morph.js?v=20261305";
 import { mountWinterSnow } from "./ui/WinterSnow.js?v=20261305";
 import { getUiScale } from "./display.js";

@@ -79,6 +79,7 @@ export function createTaskMemoryTools() {
           return { ok: false, error: result.error, task: result.task };
         }
         state.task = result.task;
+        if (String(args?.action || "") === "create") state.workflow = null;
         // todo 兼容双写：plan 变化时同步 todo，前端旧清单卡与 task_state 卡都可读
         if (result.task && Array.isArray(result.task.plan)) {
           state.todo = result.task.plan.map((p) => ({ ...p }));

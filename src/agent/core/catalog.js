@@ -27,6 +27,14 @@ export const TOOL_LABELS = {
   ir_analyze: "红外光谱分析",
   fluorescence_analyze: "荧光光谱分析",
   nmr_analyze: "核磁谱图分析",
+  mv_plan: "规划 MV 时长",
+  mv_prepare: "创建 Claude MV",
+  mv_render: "渲染 Claude MV",
+  mv_build: "构建 Claude MV",
+  deliver_file: "交付文件",
+  open_uv_vis_simulator: "紫外可见仿真",
+  open_refractometer_simulator: "阿贝折射仪仿真",
+  open_v5100_simulator: "V-5100 结构模型",
   render_chart: "生成数据图表",
 };
 
@@ -54,6 +62,14 @@ export const TOOL_KINDS = {
   ir_analyze: "chem",
   fluorescence_analyze: "chem",
   nmr_analyze: "chem",
+  mv_plan: "media",
+  mv_prepare: "media",
+  mv_render: "media",
+  mv_build: "media",
+  deliver_file: "artifact",
+  open_uv_vis_simulator: "instrument",
+  open_refractometer_simulator: "instrument",
+  open_v5100_simulator: "instrument",
   render_chart: "chart",
 };
 
@@ -146,6 +162,12 @@ export function toolSummary(name, result) {
     return m.name ? `${m.name}${m.formula ? ` · ${m.formula}` : ""}` : "";
   }
   if (name === "chem_papers") return `${(result.papers || []).length} 篇论文`;
+  if (name === "mv_plan") return `${result.cues?.length || 0} 段 · ${Number(result.duration || 0).toFixed(1)} 秒`;
+  if (name === "mv_prepare") return `${result.project || "MV 工程"} · ${result.cues || 0} 个时间点`;
+  if (name === "mv_render") return result.ok ? `${result.mode || "render"} · ${result.output || ""}` : String(result.error || "渲染失败").slice(0, 60);
+  if (name === "mv_build") return result.ok ? `${result.cues || 0} 段 · ${Number(result.duration || 0).toFixed(1)} 秒 · preview` : String(result.error || "构建失败").slice(0, 60);
+  if (name === "deliver_file") return result?.file?.name || result?.file?.path || String(result?.error || "文件交付失败").slice(0, 60);
+  if (name === "open_uv_vis_simulator" || name === "open_refractometer_simulator" || name === "open_v5100_simulator") return result.title || "仪器仿真";
   if (name === "render_chart") {
     const spec = result.spec || {};
     const n = (spec.series || []).reduce((sum, s) => sum + (s.points?.length || 0), 0) || (spec.data || []).length;
@@ -167,5 +189,7 @@ export function toolGlyph(name) {
   if (kind === "time") return "◷";
   if (kind === "chem") return "⚗";
   if (kind === "chart") return "◫";
+  if (kind === "media") return "🎬";
+  if (kind === "instrument") return "🔬";
   return "⚙";
 }

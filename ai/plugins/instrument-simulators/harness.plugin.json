@@ -1,0 +1,10 @@
+{
+  "id": "instrument-simulators",
+  "name": "模拟分析仪器",
+  "version": "1.0.0",
+  "description": "把本地 Three.js 紫外-可见分光光度计、WYA-3S 数字阿贝折射仪和 METASH V-5100 结构模型接入智能体。工具会打开全屏仪器工作台，并把页面中的步骤与读数实时回传到智能体。",
+  "entry": "index.mjs",
+  "enabled": true,
+  "tools": ["open_uv_vis_simulator", "open_refractometer_simulator", "open_v5100_simulator"],
+  "config": {}
+}

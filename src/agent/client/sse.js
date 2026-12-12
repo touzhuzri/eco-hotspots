@@ -50,3 +50,33 @@ export async function streamChat(payload, { signal, onEvent } = {}) {
   const tail = parseSseLine(buffer);
   if (tail) await onEvent?.(tail);
 }
+
+export async function streamJobEvents(jobId, { after = 0, signal, onEvent } = {}) {
+  const url = `/api/ai/jobs/${encodeURIComponent(jobId)}/events?after=${Math.max(0, Number(after) || 0)}`;
+  const res = await fetch(url, { signal, cache: "no-store" });
+  if (!res.ok || !res.body) {
+    let detail = "";
+    try {
+      const data = await res.json();
+      detail = data?.error ? String(data.error) : "";
+    } catch (_) {}
+    throw new Error(detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let newline;
+    while ((newline = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, newline);
+      buffer = buffer.slice(newline + 1);
+      const event = parseSseLine(line);
+      if (event) await onEvent?.(event);
+    }
+  }
+  const tail = parseSseLine(buffer);
+  if (tail) await onEvent?.(tail);
+}

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b1117" />
+    <title>METASH V-5100 · 可见分光光度计多角度模型</title>
+    <script type="module" crossorigin src="./assets/index-B3ZfUjAc.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BZyXJ1dP.css">
+  </head>
+  <body>
+    <main class="layout">
+      <section class="stage">
+        <header class="topbar">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true"></span>
+            <div>
+              <p class="eyebrow">METASH · 分析化学仪器</p>
+              <h1>V-5100 多角度结构模型</h1>
+            </div>
+          </div>
+          <div class="topbar-right">
+            <span class="pill pill-accent">六视角</span>
+            <span class="pill">实拍重建</span>
+            <span class="disclaimer">教学展示 · 非原厂工程图</span>
+          </div>
+        </header>
+
+        <div class="viewport" id="viewport" aria-busy="true">
+          <canvas id="world" aria-label="METASH V-5100 可见分光光度计三维模型"></canvas>
+          <p id="error" role="alert" hidden></p>
+
+          <nav id="views" aria-label="相机视角"></nav>
+
+          <div id="viewCaption" class="view-caption">
+            <span id="viewCaptionTitle">总览</span>
+            <p id="viewCaptionText">圆角机身、左侧样品室与右侧倾斜操作面板。</p>
+          </div>
+
+          <div id="tooltip" hidden></div>
+          <div id="partInfo" class="part-info" hidden>
+            <button id="partClose" type="button" aria-label="关闭部件说明">×</button>
+            <p class="part-kicker">结构说明</p>
+            <h2 id="partTitle">部件</h2>
+            <p id="partDesc"></p>
+          </div>
+
+          <p id="hintBar" class="hint-bar">拖动旋转 · 滚轮缩放 · 点击部件查看结构</p>
+          <p class="scene-note">METASH V-5100 · 比例示意</p>
+        </div>
+      </section>
+
+      <aside class="panel">
+        <section class="card hero-card">
+          <p class="kicker">结构模型 / 01</p>
+          <h2>可见分光光度计</h2>
+          <p class="model-code">METASH V-5100</p>
+          <p class="lede">
+            依据正面、侧面、背面、俯视与样品室共六张实拍照片重建。模型保留四槽比色架、
+            倾斜控制面板、后部散热风扇和数据接口，用于课堂中的结构认知与操作定位。
+          </p>
+          <div class="spec-grid">
+            <div><span>比色架</span><b>4 槽</b></div>
+            <div><span>显示</span><b>LCD</b></div>
+            <div><span>光区</span><b>可见</b></div>
+            <div><span>视角</span><b>6 组</b></div>
+          </div>
+        </section>
+
+        <section class="card lid-card">
+          <div class="card-head">
+            <h3>样品室盖</h3>
+            <span id="lidState" class="state-dot">闭合</span>
+          </div>
+          <p class="card-copy">打开后可见四槽比色架；拖动前端拉杆换样，单击拉杆前进一槽。</p>
+          <button id="lidToggle" type="button" class="primary-btn">打开样品盖</button>
+          <p class="micro-hint">也可以直接点击模型中的盖子，或拖动比色架拉杆。</p>
+        </section>
+
+        <section class="card">
+          <h3>结构导览</h3>
+          <div id="partList" class="part-list">
+            <button type="button" data-part="lid"><span>01</span>样品盖与样品室</button>
+            <button type="button" data-part="rack"><span>02</span>四槽比色架</button>
+            <button type="button" data-part="panel"><span>03</span>控制面板与液晶屏</button>
+            <button type="button" data-part="rear"><span>04</span>后部散热与接口</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>当前视角</h3>
+          <p id="viewDesc" class="view-desc">总览：观察整机比例、样品盖与右侧控制区的分区关系。</p>
+          <p class="micro-hint">切换视角时，相机以短距离缓动到位；鼠标拖动可自由环绕。</p>
+        </section>
+
+        <p class="foot-note">
+          外形尺寸按照片比例估算，未采用原厂工程图。仪器铭牌、按键与屏幕内容用于结构示意，
+          不作为真实测量界面。
+        </p>
+
+        <p class="controls">
+          <button id="reset" type="button">重置视角</button>
+        </p>
+      </aside>
+    </main>
+
+      <script src="../bridge.js?v=20261319" defer></script>
+  </body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "id": "time-context",
+  "name": "时间上下文",
+  "version": "1.0.0",
+  "description": "为 Agent 提供当前时间工具 now_time，适合回答日期、时刻与时区相关问题。停用后该工具不再出现在工具列表中。",
+  "entry": "index.mjs",
+  "enabled": true,
+  "tools": ["now_time"],
+  "config": {}
+}

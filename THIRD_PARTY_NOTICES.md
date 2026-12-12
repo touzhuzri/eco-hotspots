@@ -42,3 +42,43 @@ LOTUS 数据：CC0（见上游 LOTUS frozen export 260413）。
 ## 当前画布选择说明
 
 Ketcher 3.21 的静态 ESM vendor 在当前离线静态服务器环境中仍存在动态导入兼容问题，因此运行时自动回退到 JSME 2024.4.29（BSD-3-Clause）。两者均为开源组件，且全部从本地 vendor 加载；回退不依赖 CDN。
+
+## 模拟仪器插件
+
+三套仪器教学仿真均为项目内 Three.js 程序化建模，不加载外部模型、纹理或运行期 CDN。
+
+| 组件 | 版本 | 许可证 | 来源/说明 |
+|---|---|---|---|
+| Three.js（三套仪器共用） | 0.180.0 | MIT | https://threejs.org |
+| 紫外-可见分光光度计教学仿真 | 1.0.0 | 项目内资产 | 由 `D:\\work\\uv-vis-lab` 构建产物本地化到 `vendor/instruments/uv-vis-lab` |
+| WYA-3S 数字阿贝折射仪教学仿真 | 1.0.0 | 项目内资产 | 由 `D:\\work\\wya3s-refractometer` 构建产物本地化到 `vendor/instruments/wya3s-refractometer` |
+| METASH V-5100 可见分光光度计结构模型 | 1.0.0 | 项目内资产 | 由 `F:\\Documents\\Codex\\outputs\\v5100-spectrophotometer` 构建产物本地化到 `vendor/instruments/v5100-spectrophotometer` |
+
+本地构建校验值（SHA-256）：
+
+| 文件 | SHA-256 |
+|---|---|
+| `vendor/instruments/uv-vis-lab/index.html` | `FA9769BF1E24640E924A7699BB17A89AAD6B8730CA9E30127A742A926DD54F8F` |
+| `vendor/instruments/uv-vis-lab/assets/index-OgBD7_fO.js` | `0B8B51B90D0C8C2A0614AA43A0EFDE3D00F18582F1FB846394A21A6139D42746` |
+| `vendor/instruments/wya3s-refractometer/index.html` | `213002FEAB0D82FF19C217A691AF7AB61D02E5CBE93B417430B3DF8C9B586F19` |
+| `vendor/instruments/wya3s-refractometer/assets/index-CyrTWIji.js` | `28EE1F4AAED9A5CE5034A20A98899171848461160EE37D99C026F9C5F420A62D` |
+| `vendor/instruments/v5100-spectrophotometer/index.html` | `EF6617D2240D7226E585CEB451C540781559FB1C74FF3BEA5BB7ACD1E3DF33B7` |
+| `vendor/instruments/v5100-spectrophotometer/assets/index-B3ZfUjAc.js` | `F1C74EF2CF17201F37EF6BD4B6D0D8E53405953344AAB1EE2375D383B3B4D43A` |
+| `vendor/instruments/v5100-spectrophotometer/assets/index-BZyXJ1dP.css` | `89E435C34167DF87B91D54C8B463F4A2F1A5CF9910B4688A069C5CD9C18DB0FD` |
+| `vendor/instruments/bridge.js` | `F5D79D56B064D89AD02976B73125338BF5CAF53F6B9BE79DBDF34BB61CA9A4D2` |
+| `vendor/instruments/theme-overrides.css` | `537B7EAAA8918DF358BD148DC8DA08ABDC1EB0E649F14B0F00ECBB2A1196988F` |
+
+## Claude MV
+
+内置 `ai/skills/claude-mv` 改编自 ClaudeAnimationBase / PDoomVideo 的 MIT 手绘动画方法，保留其许可证与模板结构。
+
+| 组件 | 版本 | 许可证 | 来源 |
+|---|---|---|---|
+| ClaudeAnimationBase template（painted-animation） | vendored | MIT | https://github.com/JohnHeibel/ClaudeAnimationBase |
+| PDoomVideo method / workflow | reference | MIT | https://github.com/JohnHeibel/PDoomVideo |
+| p5.js | ^2.3.3 | LGPL-2.1 | https://p5js.org |
+| p5.brush | ^2.2.3 | MIT | https://github.com/acamposuribe/p5.brush |
+| puppeteer-core | ^25.11.0 | Apache-2.0 | https://github.com/puppeteer/puppeteer |
+| ffmpeg-static | ^5.2.0 | GPL-3.0-or-later（独立可执行文件） | https://github.com/eugeneware/ffmpeg-static |
+
+许可证原文保留在 `ai/skills/claude-mv/template/LICENSE` 与各 npm 包内。

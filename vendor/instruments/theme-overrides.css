@@ -1,0 +1,326 @@
+/* Shared theme bridge for the vendored instrument simulators. */
+html[data-eco-theme="hud"] {
+  --eco-bg: #07110d;
+  --eco-panel: #0a1812;
+  --eco-panel-2: #10251d;
+  --eco-card: #11241b;
+  --eco-edge: #2c4b3d;
+  --eco-edge-soft: #1f392d;
+  --eco-ink: #f0faf5;
+  --eco-muted: #adc5b8;
+  --eco-dim: #789487;
+  --eco-accent: #6ee7d2;
+  --eco-accent-strong: #2dd4bf;
+  --eco-accent-soft: rgba(110, 231, 210, .13);
+  --eco-warm: #eed48d;
+  --eco-ok: #72d69b;
+  --eco-warn: #edc56b;
+  --eco-danger: #f47a7a;
+  --eco-overlay: rgba(9, 24, 18, .88);
+  --eco-btn: #13271f;
+  --eco-btn-hover: #19352a;
+  --eco-on-accent: #06211b;
+  color-scheme: dark;
+}
+html[data-eco-theme="paper"] {
+  --eco-bg: #f1e8d8;
+  --eco-panel: #f8f1e6;
+  --eco-panel-2: #fff9ef;
+  --eco-card: #fffaf1;
+  --eco-edge: #c6b69e;
+  --eco-edge-soft: #dfd2bf;
+  --eco-ink: #2d2922;
+  --eco-muted: #6d6458;
+  --eco-dim: #857968;
+  --eco-accent: #167a63;
+  --eco-accent-strong: #0e6652;
+  --eco-accent-soft: rgba(22, 122, 99, .11);
+  --eco-warm: #b76c23;
+  --eco-ok: #2b7a4d;
+  --eco-warn: #9a6415;
+  --eco-danger: #b63b35;
+  --eco-overlay: rgba(255, 250, 242, .9);
+  --eco-btn: #eee3d2;
+  --eco-btn-hover: #e4d6c2;
+  --eco-on-accent: #fffaf2;
+  color-scheme: light;
+}
+html[data-eco-theme="sage"] {
+  --eco-bg: #e9f0e6;
+  --eco-panel: #f2f7ef;
+  --eco-panel-2: #f8fbf5;
+  --eco-card: #f8fbf5;
+  --eco-edge: #b7c9b8;
+  --eco-edge-soft: #d3dfd1;
+  --eco-ink: #22362e;
+  --eco-muted: #60756a;
+  --eco-dim: #7b8d83;
+  --eco-accent: #2c7d63;
+  --eco-accent-strong: #236851;
+  --eco-accent-soft: rgba(44, 125, 99, .12);
+  --eco-warm: #9e772d;
+  --eco-ok: #2e7c58;
+  --eco-warn: #8d681f;
+  --eco-danger: #ad443e;
+  --eco-overlay: rgba(248, 251, 245, .9);
+  --eco-btn: #e2ece0;
+  --eco-btn-hover: #d7e4d5;
+  --eco-on-accent: #f7fff9;
+  color-scheme: light;
+}
+html[data-eco-theme="ink"] {
+  --eco-bg: #0c0d1b;
+  --eco-panel: #141529;
+  --eco-panel-2: #1a1c34;
+  --eco-card: #1b1e36;
+  --eco-edge: #373b61;
+  --eco-edge-soft: #292d4b;
+  --eco-ink: #f2efff;
+  --eco-muted: #b5b0cf;
+  --eco-dim: #8985a5;
+  --eco-accent: #a78bfa;
+  --eco-accent-strong: #8068e8;
+  --eco-accent-soft: rgba(167, 139, 250, .14);
+  --eco-warm: #e7c87a;
+  --eco-ok: #77d7a1;
+  --eco-warn: #e8c46f;
+  --eco-danger: #f08090;
+  --eco-overlay: rgba(17, 18, 37, .9);
+  --eco-btn: #20233d;
+  --eco-btn-hover: #292d4b;
+  --eco-on-accent: #100d22;
+  color-scheme: dark;
+}
+html[data-eco-theme="winter"] {
+  --eco-bg: #061321;
+  --eco-panel: #0b1c2b;
+  --eco-panel-2: #102638;
+  --eco-card: #102537;
+  --eco-edge: #315267;
+  --eco-edge-soft: #213b4d;
+  --eco-ink: #f3fbff;
+  --eco-muted: #a9c2d1;
+  --eco-dim: #7f9aaa;
+  --eco-accent: #bcecff;
+  --eco-accent-strong: #72c9ed;
+  --eco-accent-soft: rgba(188, 236, 255, .13);
+  --eco-warm: #e8d7a9;
+  --eco-ok: #7ee2b3;
+  --eco-warn: #f0d182;
+  --eco-danger: #f58f9b;
+  --eco-overlay: rgba(8, 25, 40, .88);
+  --eco-btn: #123047;
+  --eco-btn-hover: #193c55;
+  --eco-on-accent: #061521;
+  color-scheme: dark;
+}
+html[data-eco-theme="newyear"] {
+  --eco-bg: #100d0a;
+  --eco-panel: #18140f;
+  --eco-panel-2: #211a14;
+  --eco-card: #231c15;
+  --eco-edge: #5c4432;
+  --eco-edge-soft: #3d2e22;
+  --eco-ink: #fff8e8;
+  --eco-muted: #d9c4ad;
+  --eco-dim: #aa927b;
+  --eco-accent: #e2674f;
+  --eco-accent-strong: #cf4935;
+  --eco-accent-soft: rgba(226, 103, 79, .14);
+  --eco-warm: #f0c96e;
+  --eco-ok: #8fd19a;
+  --eco-warn: #f2c96b;
+  --eco-danger: #f47b70;
+  --eco-overlay: rgba(29, 22, 17, .9);
+  --eco-btn: #2b2119;
+  --eco-btn-hover: #3a2a1e;
+  --eco-on-accent: #fff8ed;
+  color-scheme: dark;
+}
+
+html[data-eco-theme] {
+  --bg: var(--eco-bg);
+  --panel: var(--eco-panel);
+  --panel-2: var(--eco-panel-2);
+  --card: var(--eco-card);
+  --edge: var(--eco-edge);
+  --edge-soft: var(--eco-edge-soft);
+  --ink: var(--eco-ink);
+  --muted: var(--eco-muted);
+  --dim: var(--eco-dim);
+  --accent: var(--eco-accent);
+  --accent-strong: var(--eco-accent-strong);
+  --accent-soft: var(--eco-accent-soft);
+  --warm: var(--eco-warm);
+  --amber: var(--eco-warm);
+  --ok: var(--eco-ok);
+  --warn: var(--eco-warn);
+  --danger: var(--eco-danger);
+}
+html[data-eco-theme] body {
+  background:
+    radial-gradient(1100px 680px at 18% 8%, var(--eco-accent-soft), transparent 62%),
+    var(--eco-bg);
+  color: var(--eco-ink);
+}
+html[data-eco-theme] body,
+html[data-eco-theme] .topbar,
+html[data-eco-theme] .panel,
+html[data-eco-theme] .card,
+html[data-eco-theme] .viewport,
+html[data-eco-theme] .stage,
+html[data-eco-theme] button,
+html[data-eco-theme] #views,
+html[data-eco-theme] .part-info,
+html[data-eco-theme] .view-caption,
+html[data-eco-theme] .hint-bar {
+  transition: background .28s ease, color .28s ease, border-color .28s ease;
+}
+html[data-eco-theme] .stage,
+html[data-eco-theme] .viewport {
+  background:
+    radial-gradient(ellipse at 54% 38%, var(--eco-accent-soft), transparent 60%),
+    linear-gradient(180deg, var(--eco-bg), var(--eco-panel)) !important;
+}
+html[data-eco-theme] .topbar {
+  background: var(--eco-panel-2) !important;
+  border-color: var(--eco-edge) !important;
+}
+html[data-eco-theme] .panel {
+  background: var(--eco-panel) !important;
+  border-color: var(--eco-edge-soft) !important;
+  scrollbar-color: var(--eco-edge) transparent;
+}
+html[data-eco-theme] .panel::-webkit-scrollbar-thumb { background: var(--eco-edge); }
+html[data-eco-theme] .card,
+html[data-eco-theme] .hero-card,
+html[data-eco-theme] .current-card,
+html[data-eco-theme] .step-card,
+html[data-eco-theme] .details-card {
+  background: var(--eco-card) !important;
+  border-color: var(--eco-edge-soft) !important;
+  color: var(--eco-ink);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .16);
+}
+html[data-eco-theme] .hero-card,
+html[data-eco-theme] .current-card {
+  background:
+    linear-gradient(145deg, var(--eco-accent-soft), transparent 56%),
+    var(--eco-card) !important;
+  border-color: var(--eco-edge) !important;
+}
+html[data-eco-theme] h1,
+html[data-eco-theme] h2,
+html[data-eco-theme] h3,
+html[data-eco-theme] strong,
+html[data-eco-theme] b { color: var(--eco-ink); }
+html[data-eco-theme] .eyebrow,
+html[data-eco-theme] .lede,
+html[data-eco-theme] .micro,
+html[data-eco-theme] .micro-hint,
+html[data-eco-theme] .card-copy,
+html[data-eco-theme] .view-desc,
+html[data-eco-theme] .foot-note,
+html[data-eco-theme] .muted,
+html[data-eco-theme] .result-meta,
+html[data-eco-theme] .h-sub,
+html[data-eco-theme] .scene-note,
+html[data-eco-theme] #stepInstruction,
+html[data-eco-theme] .view-caption p,
+html[data-eco-theme] .part-info p:last-child {
+  color: var(--eco-muted) !important;
+}
+html[data-eco-theme] .kicker,
+html[data-eco-theme] .part-kicker,
+html[data-eco-theme] .current-top strong,
+html[data-eco-theme] .field output,
+html[data-eco-theme] .result-value,
+html[data-eco-theme] .model-code,
+html[data-eco-theme] .disclaimer,
+html[data-eco-theme] .hint--hint,
+html[data-eco-theme] .step-hint {
+  color: var(--eco-warm) !important;
+}
+html[data-eco-theme] .brand-mark {
+  background: linear-gradient(180deg, var(--eco-warm), var(--eco-accent)) !important;
+  box-shadow: 0 0 22px var(--eco-accent-soft) !important;
+}
+html[data-eco-theme] button,
+html[data-eco-theme] .reset {
+  background: var(--eco-btn) !important;
+  border-color: var(--eco-edge) !important;
+  color: var(--eco-ink) !important;
+}
+html[data-eco-theme] button:hover:not(:disabled) {
+  background: var(--eco-btn-hover) !important;
+  border-color: var(--eco-accent) !important;
+}
+html[data-eco-theme] .primary-btn,
+html[data-eco-theme] #views button.active,
+html[data-eco-theme] .view-row button.is-active,
+html[data-eco-theme] .step-list .current,
+html[data-eco-theme] .step-item.is-current {
+  background: var(--eco-accent-strong) !important;
+  border-color: var(--eco-accent-strong) !important;
+  color: var(--eco-on-accent) !important;
+}
+html[data-eco-theme] #views,
+html[data-eco-theme] .part-info,
+html[data-eco-theme] #tooltip {
+  background: var(--eco-overlay) !important;
+  border-color: var(--eco-edge) !important;
+  box-shadow: 0 16px 46px rgba(0, 0, 0, .2);
+}
+html[data-eco-theme] #views button {
+  color: var(--eco-muted);
+  background: transparent !important;
+}
+html[data-eco-theme] .mode-badge,
+html[data-eco-theme] .pill-accent,
+html[data-eco-theme] .stage-caption span:first-child {
+  background: var(--eco-accent-soft) !important;
+  border-color: var(--eco-accent) !important;
+  color: var(--eco-accent) !important;
+}
+html[data-eco-theme] .pill,
+html[data-eco-theme] .result-grid > div,
+html[data-eco-theme] .screen-key-flow,
+html[data-eco-theme] .history-list li,
+html[data-eco-theme] .step-item,
+html[data-eco-theme] .scene-label {
+  background: var(--eco-overlay) !important;
+  border-color: var(--eco-edge-soft) !important;
+  color: var(--eco-muted);
+}
+html[data-eco-theme] .view-caption {
+  background: linear-gradient(90deg, var(--eco-overlay), transparent) !important;
+  border-color: var(--eco-warm) !important;
+}
+html[data-eco-theme] .view-caption span { color: var(--eco-warm); }
+html[data-eco-theme] .hint-bar {
+  background: var(--eco-overlay) !important;
+  border-color: var(--eco-edge) !important;
+  color: var(--eco-muted) !important;
+}
+html[data-eco-theme] .progress {
+  background: var(--eco-accent-soft) !important;
+}
+html[data-eco-theme] .progress span {
+  background: linear-gradient(90deg, var(--eco-accent-strong), var(--eco-accent)) !important;
+}
+html[data-eco-theme] input[type="range"] {
+  accent-color: var(--eco-accent);
+}
+html[data-eco-theme] .state-dot,
+html[data-eco-theme] .brand-mark { border-color: var(--eco-edge); }
+html[data-eco-theme] .state-dot.is-open,
+html[data-eco-theme] .pill-on,
+html[data-eco-theme] .pill-ready { color: var(--eco-accent) !important; }
+html[data-eco-theme] .hint--ok,
+html[data-eco-theme] .step-list .done { color: var(--eco-ok) !important; }
+html[data-eco-theme] ::selection {
+  background: var(--eco-accent-soft);
+  color: var(--eco-ink);
+}
+/* Embedded workbench: the parent already explains these interactions. */
+html[data-eco-embedded="true"] .hint-bar { display: none !important; }

@@ -6,6 +6,7 @@ import { createWorkspaceTools } from "./workspace.mjs";
 import { createChemTools } from "./chem.mjs";
 import { createSpectrumTools } from "./spectrum.mjs";
 import { createPresentTools } from "./present.mjs";
+import { createArtifactTools } from "./artifacts.mjs";
 
 /**
  * 工具组合根（harness）：只注册通用工作区/任务/记忆/代码执行/插件管理/化学工具。
@@ -22,6 +23,7 @@ export function buildToolRegistry({ workspace, plugins = null, chem = null, spec
   if (chem) registry.include(createChemTools({ chem }));
   if (spectrum) registry.include(createSpectrumTools({ spectrum }));
   registry.include(createPresentTools());
+  registry.include(createArtifactTools());
   if (plugins) registry.include(createPluginManagerTools({ plugins, workspace }));
   return registry;
 }

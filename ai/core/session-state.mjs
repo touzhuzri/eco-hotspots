@@ -50,7 +50,7 @@ export class SessionStateStore {
     if (!id) return null;
     let s = this.map.get(id);
     if (!s) {
-      s = { todo: [], memory: {}, task: null, updatedAt: new Date().toISOString() };
+      s = { todo: [], memory: {}, task: null, workflow: null, workspacePartition: null, counters: null, updatedAt: new Date().toISOString() };
       this.map.set(id, s);
       this._prune();
     }
@@ -78,7 +78,10 @@ export class SessionStateStore {
 
   remove(sessionId) {
     const id = String(sessionId || "").trim();
-    if (id && this.map.delete(id)) this._save();
+    if (!id) return null;
+    const removed = this.map.get(id) || null;
+    if (this.map.delete(id)) this._save();
+    return removed;
   }
 
   _prune() {
